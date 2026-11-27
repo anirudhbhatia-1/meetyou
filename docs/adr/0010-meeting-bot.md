@@ -146,7 +146,17 @@ Join and capture details (all **[Verify]** in a spike):
 selectors we already maintain, and bot data that never leaves our Azure region except for STT.
 The price is that we own the join flow and Meet's changes to it.
 
-### 3.4 Not options
+### 3.4 Scope of the signed-in trial (2026-11-27)
+
+Anirudh approved one Hostinger SB-01 trial with a dedicated Google account
+invited as Minutes Notetaker. The organizer invites that identity to a consented
+test meeting. The operator signs in directly with Google in a private browser
+session. Use standard sandboxed browser settings and stop if Google refuses
+sign-in or admission. The trial must verify the invited identity and admission
+before starting the existing recorder. A production identity model requires a
+separate decision after the trial.
+
+### 3.5 Original exclusions
 
 - **Signed-in bot on a Google account.** Google may block sign-ins from browsers "being controlled
   through software automation"; the vendors that do it use SAML on a Workspace domain or TOTP

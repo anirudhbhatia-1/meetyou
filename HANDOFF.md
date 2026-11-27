@@ -6,8 +6,8 @@ pointer to where the full detail lives — the linked document stays the source 
 
 | Field | Value |
 |---|---|
-| Last updated | 2026-11-18 (Gaurav: verified modern Meet active-speaker & participant selectors) |
-| Updated by | Gaurav (Google Antigravity) |
+| Last updated | 2026-11-27 (Anirudh, Codex, Workspace account setup selected for signed-in trial) |
+| Updated by | Anirudh (Codex) |
 | Repository | [anirudhbhatia-1/meetyou](https://github.com/anirudhbhatia-1/meetyou) — branches `main`, `anirudh`, `Gauravbro` |
 | Current stage | **Stage 4** complete in code; 2026-11-09 audit fixes landed; Stage-5 hardening planned (AUDIT §4); real Chrome/Meet checks pending (§7) |
 
@@ -205,6 +205,17 @@ Gaurav's S3-07..S3-11 — Gaurav should not start them).** **Stage 4 is complete
 ## 9. Session log
 
 Newest first. One entry per working session (either person).
+
+### 2026-11-27 — Anirudh (Codex) — Workspace account for the signed-in trial
+
+Anirudh chose a dedicated, non-admin Google Workspace user named **Minutes Notetaker** for one Hostinger SB-01 trial. The Workspace admin provisions the account and the organizer invites its email through Calendar. Account setup and invitation are unverified. The runner still needs a private interactive sign-in session and support for the signed-in profile before admission and recording can be tested. [Signed-in trial steps](tools/bot-spike/README.md#signed-in-workspace-trial)
+
+### 2026-11-27 — Anirudh (Codex) — Signed-in Hostinger trial approved
+
+One consented trial may use a dedicated, explicitly invited Google identity.
+The current Hostinger trial image has Xvfb, but the inspected image and host
+lack x11vnc, Xvnc and xpra. Interactive sign-in, signed-in admission and audio
+capture remain pending. [Trial decision](docs/adr/0010-meeting-bot.md#34-scope-of-the-signed-in-trial-2026-11-27)
 
 ### 2026-11-18 (latest) — Gaurav (Google Antigravity): live-verified modern Google Meet active-speaker selectors
 

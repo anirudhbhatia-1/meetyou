@@ -350,6 +350,8 @@ Work like a careful senior engineer pairing with the developer.
   the self-scheduling `calendar.sync` job; push later. Google verification needed before public
   users; Testing-mode grants expire every 7 days.
 
+- **2026-11-27 — Signed-in SB-01 trial (Anirudh):** the Phase 1 signed-in bot exclusion has one exception for a consented Hostinger trial using a dedicated, explicitly invited Google account. [ADR-0010 §3.4](docs/adr/0010-meeting-bot.md#34-scope-of-the-signed-in-trial-2026-11-27)
+
 ### Open (do not assume an answer)
 - LLM for summaries (D-04): [ADR-0007](docs/adr/0007-llm-provider-and-prompt-versions.md)
   **Proposed** 2026-11-09 — Gemini 3.6 Flash on the Gemini API (evaluation baseline in
