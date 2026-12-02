@@ -6,7 +6,7 @@ pointer to where the full detail lives — the linked document stays the source 
 
 | Field | Value |
 |---|---|
-| Last updated | 2026-11-27 (Anirudh, Codex, Workspace account setup selected for signed-in trial) |
+| Last updated | 2026-12-02 (Anirudh, Claude Code, Stage 5 hardening S5-H1..H5, C1/C2, X2) |
 | Updated by | Anirudh (Codex) |
 | Repository | [anirudhbhatia-1/meetyou](https://github.com/anirudhbhatia-1/meetyou) — branches `main`, `anirudh`, `Gauravbro` |
 | Current stage | **Stage 4** complete in code; 2026-11-09 audit fixes landed; Stage-5 hardening planned (AUDIT §4); real Chrome/Meet checks pending (§7) |
@@ -205,6 +205,38 @@ Gaurav's S3-07..S3-11 — Gaurav should not start them).** **Stage 4 is complete
 ## 9. Session log
 
 Newest first. One entry per working session (either person).
+
+### 2026-12-02 — Anirudh (Claude Code) — Stage 5 hardening, TLS check, stuck meeting recovered
+
+Anirudh asked for every open non-bot task, hardening first (bot work stays out of pushes).
+- **`…G4RE8B` notes recovered:** its `meeting.summarize` job was re-queued on staging (everyone on
+  the call had agreed). The meeting is `ready` with notes and 4 items.
+- **Supabase TLS verified:** the root CA (fingerprint checked against Supabase's published copy)
+  is in `backend/packages/db/certs`. The Terraform URL is `sslmode=verify-full`. ADR-0012 updated.
+- **Keyterms after failover:** the instance that takes a session over reloads Meet names from
+  `participants`.
+- **S5-H1:** gateway fencing (registry claim + epoch, stale copies rebuilt from durable chunks).
+  ARCHITECTURE §6.2 updated.
+- **S5-H2:** API rate limits and idempotency on Redis (`ioredis` in the API, same version as the
+  gateway). Rate limits on SSE and audio; 30 s request timeout.
+- **S5-H3:** graceful gateway drain, additive usage and audio-asset deltas, audio asset at the first
+  chunk, tokens of failed summaries and failed Ask answers recorded.
+- **S5-H4:** LLM retry with backoff on 429/5xx before the fallback model. Summaries over 1M input
+  tokens are refused.
+- **S5-H5:** audio playback is capped at 120 MB per lane. Streaming is deferred: the web player
+  downloads to a blob.
+- **S5-C1/C2:** CI gets a real-Postgres migration job, Redis, ffmpeg, and a registry build cache.
+  Deploy now rolls back after a failure. These CI changes have not run yet.
+- **S5-X2:** panel "Slow", `lang` on live lines, pause/resume failure toast, "Preparing video…",
+  and two `meet.get-state` reads per start instead of three. DESIGN §8.6 strings added. Not yet
+  checked in real Chrome. `extension/dist` is a `build:staging`.
+- **Before the TLS and Redis changes work on staging:** deploy the images first (they carry the
+  CA), then apply `infra/azure` (new `database-url` value, API `REDIS_URL`). Applying first would
+  point the apps at a CA file their old images lack.
+- **Not done (need Anirudh):** S5-H6 cleanup crons need a schema change (cross-workspace access
+  under forced RLS, status index) and retention periods. S5-S1 changes the event schema. S5-W1
+  waits while another session edits `web/`. The product name (D-09) and keyboard pill placement
+  are open. `pnpm check` passes.
 
 ### 2026-11-27 — Anirudh (Codex) — Workspace account for the signed-in trial
 
