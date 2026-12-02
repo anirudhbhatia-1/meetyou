@@ -6,7 +6,7 @@ pointer to where the full detail lives — the linked document stays the source 
 
 | Field | Value |
 |---|---|
-| Last updated | 2026-12-02 (Anirudh, Claude Code, link previews; landing footer; product renamed Zeno; product landing page; Stage 5 hardening S5-H1..H5, C1/C2, X2) |
+| Last updated | 2026-12-02 (Anirudh, Codex, Meet participant naming in live and saved transcripts) |
 | Updated by | Anirudh (Codex) |
 | Repository | [anirudhbhatia-1/meetyou](https://github.com/anirudhbhatia-1/meetyou) — branches `main`, `anirudh`, `Gauravbro` |
 | Current stage | **Stage 4** complete in code; 2026-11-09 audit fixes landed; Stage-5 hardening planned (AUDIT §4); real Chrome/Meet checks pending (§7) |
@@ -208,6 +208,20 @@ Gaurav's S3-07..S3-11 — Gaurav should not start them).** **Stage 4 is complete
 ## 9. Session log
 
 Newest first. One entry per working session (either person).
+
+### 2026-12-02 — Anirudh (Codex) — Meet participant names
+
+The extension now reads names from visible tiles and rendered People panel rows. It forwards
+timestamped speaking events when Meet supplies a stable participant ID before the name. The live
+panel retains roster evidence for the recording. The worker checks for distinct remote IDs and
+unmatched speaking events before assigning one participant to every remote transcript segment.
+
+`pnpm check` passed, including 248 extension tests and 40 pipeline tests. The API and gateway
+Redis checks were skipped. The staging extension built successfully in `extension/dist`.
+
+Manual verification remains open on both testers’ Chrome installations. Record a fresh two-person
+Meet and compare live and saved names. Repeat with a third participant, change the layout, open
+the People panel and have someone leave. Check that older lines keep a defensible attribution.
 
 ### 2026-12-02 — Anirudh (Claude Code) — Link previews, preview image and favicon
 

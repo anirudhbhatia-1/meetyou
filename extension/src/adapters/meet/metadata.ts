@@ -10,7 +10,12 @@
  */
 
 import { extractMeetingCode } from './detector.ts';
-import { METADATA_SELECTORS, PARTICIPANT_SELECTORS, queryWithFallbacks } from './selectors.ts';
+import {
+  METADATA_SELECTORS,
+  PARTICIPANT_SELECTORS,
+  SPEAKER_SELECTORS,
+  queryWithFallbacks,
+} from './selectors.ts';
 
 const MAX_TITLE_LENGTH = 200;
 const MAX_NAME_LENGTH = 100;
@@ -73,6 +78,10 @@ function looksLikeSentence(name: string): boolean {
 export interface ParticipantInfo {
   displayName: string;
   isSelf: boolean;
+}
+
+interface PeoplePanelParticipant extends ParticipantInfo {
+  element: Element;
 }
 
 export interface MeetingMetadata {
@@ -174,6 +183,55 @@ export function cleanParticipantName(
   return { name: sanitized, isSelf };
 }
 
+export function findParentParticipantTile(element: Element): Element | null {
+  for (const selector of SPEAKER_SELECTORS.participantTile.selectors) {
+    try {
+      const match = element.closest(selector);
+      if (match !== null) return match;
+    } catch {
+      continue;
+    }
+  }
+  return null;
+}
+
+export function isSelfParticipantTile(tile: Element): boolean {
+  return (
+    tile.getAttribute('data-self-name') !== null ||
+    queryWithFallbacks(tile, PARTICIPANT_SELECTORS.selfTileControl).element !== null
+  );
+}
+
+/** Reads individual rows only when Meet has rendered the People panel. */
+export function extractPeoplePanelParticipants(container: ParentNode): PeoplePanelParticipant[] {
+  const people: PeoplePanelParticipant[] = [];
+  const seen = new Set<Element>();
+  for (const selector of PARTICIPANT_SELECTORS.peoplePanelList.selectors) {
+    for (const element of container.querySelectorAll(selector)) {
+      if (seen.has(element)) continue;
+      seen.add(element);
+      const label = queryWithFallbacks(element, PARTICIPANT_SELECTORS.peoplePanelName).element;
+      const selfName = element.getAttribute('data-self-name');
+      const rowLabel = element.getAttribute('aria-label');
+      const nameLabel = label?.getAttribute('aria-label') ?? label?.textContent;
+      const hasActions =
+        queryWithFallbacks(element, PARTICIPANT_SELECTORS.peoplePanelActions).element !== null;
+      const cleaned =
+        cleanParticipantName(selfName ?? rowLabel, { tileLabel: true }) ??
+        cleanParticipantName(nameLabel, { tileLabel: true }) ??
+        cleanParticipantName(hasActions ? null : element.textContent);
+      if (cleaned !== null) {
+        people.push({
+          element,
+          displayName: cleaned.name,
+          isSelf: cleaned.isSelf || selfName !== null,
+        });
+      }
+    }
+  }
+  return people;
+}
+
 /**
  * Extracts participant display names from the Meet DOM.
  * Probes both tile name labels and the participants list if open.
@@ -213,9 +271,11 @@ export function extractParticipants(container: ParentNode): ParticipantInfo[] {
         if (cleaned !== null) {
           const key = cleaned.name.toLowerCase();
           const existing = participantsMap.get(key);
+          const tile = findParentParticipantTile(node);
           const isSelf =
             cleaned.isSelf ||
             selfAttr !== null ||
+            (tile !== null && isSelfParticipantTile(tile)) ||
             (selfName !== null && key === selfName) ||
             (existing?.isSelf ?? false);
 
@@ -231,31 +291,12 @@ export function extractParticipants(container: ParentNode): ParticipantInfo[] {
   }
 
   // 2. Probe people panel if open
-  for (const selector of PARTICIPANT_SELECTORS.peoplePanelList.selectors) {
-    try {
-      const nodes = container.querySelectorAll(selector);
-      for (const node of nodes) {
-        const ariaLabel = node.getAttribute('aria-label');
-        const rawText = ariaLabel ?? node.textContent;
-        const cleaned = cleanParticipantName(rawText);
-
-        if (cleaned !== null) {
-          const key = cleaned.name.toLowerCase();
-          const existing = participantsMap.get(key);
-          const isSelf =
-            cleaned.isSelf ||
-            (selfName !== null && key === selfName) ||
-            (existing?.isSelf ?? false);
-
-          participantsMap.set(key, {
-            displayName: cleaned.name,
-            isSelf,
-          });
-        }
-      }
-    } catch {
-      // Ignore selector errors
-    }
+  for (const { displayName, isSelf } of extractPeoplePanelParticipants(container)) {
+    const key = displayName.toLowerCase();
+    participantsMap.set(key, {
+      displayName,
+      isSelf: isSelf || (participantsMap.get(key)?.isSelf ?? false),
+    });
   }
 
   return Array.from(participantsMap.values());

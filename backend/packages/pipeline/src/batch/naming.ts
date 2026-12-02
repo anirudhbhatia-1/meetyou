@@ -56,7 +56,7 @@ export async function applySpeakerNames(
   }
   // A two-person call: every `them` cluster still unnamed is the other person, even when Meet's
   // talking marks were missing or too sparse (diarization often splits one voice in two).
-  const other = soleOtherParticipant(participants);
+  const other = soleOtherParticipant(participants, signals);
   if (other !== undefined) {
     for (const cluster of clusters) await setName(cluster.id, other);
   }

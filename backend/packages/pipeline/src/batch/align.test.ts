@@ -95,23 +95,36 @@ describe('soleOtherParticipant', () => {
     externalId,
   });
 
-  it('finds the one other person, even when they have two IDs', () => {
+  it('prefers the stable ID when the one other person also has a name-derived ID', () => {
     expect(
-      soleOtherParticipant([
-        row('self', 'You', true, null),
-        row('a', 'Neha Kapoor'),
-        row('b', 'neha  kapoor'),
-      ]),
+      soleOtherParticipant(
+        [
+          row('self', 'You', true, null),
+          row('b', 'neha  kapoor', false, 'p_1eddf829'),
+          row('a', 'Neha Kapoor'),
+        ],
+        [{ externalId: 'p_1eddf829', atMs: 0 }],
+      ),
     ).toBe('a');
   });
 
+  it('gives nothing for two stable IDs with the same name', () => {
+    expect(soleOtherParticipant([row('a', 'Neha'), row('b', 'Neha')], [])).toBeUndefined();
+  });
+
+  it('gives nothing when another speaker ID has no participant row', () => {
+    expect(
+      soleOtherParticipant([row('a', 'Neha')], [{ externalId: 'b', atMs: 0 }]),
+    ).toBeUndefined();
+  });
+
   it('gives nothing for a call of three or more, or with nobody else seen', () => {
-    expect(soleOtherParticipant([row('a', 'Neha'), row('b', 'Rohan')])).toBeUndefined();
-    expect(soleOtherParticipant([row('self', 'You', true, null)])).toBeUndefined();
-    expect(soleOtherParticipant([])).toBeUndefined();
+    expect(soleOtherParticipant([row('a', 'Neha'), row('b', 'Rohan')], [])).toBeUndefined();
+    expect(soleOtherParticipant([row('self', 'You', true, null)], [])).toBeUndefined();
+    expect(soleOtherParticipant([], [])).toBeUndefined();
   });
 
   it('ignores user-added rows without a Meet ID', () => {
-    expect(soleOtherParticipant([row('a', 'Neha'), row('x', 'Rohan', false, null)])).toBe('a');
+    expect(soleOtherParticipant([row('a', 'Neha'), row('x', 'Rohan', false, null)], [])).toBe('a');
   });
 });

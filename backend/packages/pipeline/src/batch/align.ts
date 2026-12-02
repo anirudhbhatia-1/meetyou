@@ -110,8 +110,8 @@ export function nameClusters(
  * The one other person in a two-person call, or undefined. When Meet showed exactly one other
  * participant for the whole meeting, the `them` lane can only be them, whatever the talking marks
  * said (rule adapted from the open-source Yogurt recorder, MIT, FrigadeHQ/yogurt,
- * callNames/attribute.ts). Rows are compared by name, because a person can have a tile ID and a
- * name-hash ID; the user's own row never counts.
+ * callNames/attribute.ts). A name-derived ID can alias one stable ID with the same name.
+ * An active-speaker ID that has no participant row is evidence of another possible person.
  */
 export function soleOtherParticipant(
   participants: readonly {
@@ -120,11 +120,23 @@ export function soleOtherParticipant(
     isSelf: boolean;
     externalId: string | null;
   }[],
+  signals: readonly SpeakerSignal[],
 ): string | undefined {
   const norm = (name: string) => name.normalize('NFKC').replace(/\s+/g, ' ').trim().toLowerCase();
   const others = participants.filter((p) => !p.isSelf && p.externalId !== null);
-  const names = new Set(others.map((p) => norm(p.displayName)));
-  return names.size === 1 ? others[0]?.id : undefined;
+  const knownIds = new Set(others.map((p) => p.externalId));
+  if (signals.some((s) => !knownIds.has(s.externalId))) return undefined;
+
+  if (others.length === 1) return others[0]?.id;
+  const [first, second] = others;
+  if (others.length !== 2 || first === undefined || second === undefined) return undefined;
+  if (norm(first.displayName) !== norm(second.displayName)) return undefined;
+
+  // The capture adapter reserves this format for its synthetic name-derived IDs.
+  const isNameDerived = (id: string | null) => id !== null && /^p_[0-9a-f]{8}$/.test(id);
+  const firstIsAlias = isNameDerived(first.externalId);
+  if (firstIsAlias === isNameDerived(second.externalId)) return undefined;
+  return firstIsAlias ? second.id : first.id;
 }
 
 const words = (texts: readonly string[]) =>

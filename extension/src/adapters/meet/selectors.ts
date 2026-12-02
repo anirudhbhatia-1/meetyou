@@ -161,13 +161,34 @@ export const PARTICIPANT_SELECTORS = {
       'div[data-participant-id] div[aria-label]',
     ],
   },
+  selfTileControl: {
+    id: 'participants.self-tile-control',
+    description: 'Controls shown on the local participant tile',
+    selectors: ['[data-self-name]', '[aria-label*="Backgrounds" i], [aria-label*="Reframe" i]'],
+    required: false,
+  },
   peoplePanelList: {
     id: 'participants.people-list',
     description: 'Participant entries in the People sidebar tab',
     selectors: [
-      'div[role="list"][aria-label*="Participants" i] [role="listitem"]',
-      'div[role="tabpanel"][aria-label*="People" i] [role="listitem"]',
+      '[role="list"][aria-label*="Participants" i] [role="listitem"]',
+      '[role="tabpanel"][aria-label*="People" i] [role="listitem"]',
     ],
+    required: false,
+  },
+  peoplePanelName: {
+    id: 'participants.people-name',
+    description: 'Participant name inside a People panel row',
+    selectors: [
+      '[aria-label*="More options for " i]',
+      'span.notranslate:not(i):not(.google-symbols):not(.google-material-icons)',
+    ],
+    required: false,
+  },
+  peoplePanelActions: {
+    id: 'participants.people-actions',
+    description: 'Actions mixed into a People panel row',
+    selectors: ['button, [role="button"]'],
     required: false,
   },
 } as const satisfies Record<string, SelectorDescriptor>;

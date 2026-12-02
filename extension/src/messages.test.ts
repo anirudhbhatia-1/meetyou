@@ -17,6 +17,18 @@ import {
 } from './messages.ts';
 
 describe('message parsers', () => {
+  it('keeps the active speaker ID and timestamp when the tile has no usable name', () => {
+    const signal = { target: 'offscreen', type: 'capture.speaker', participantId: 'p-1', at: 1200 };
+    expect(parseOffscreenMessage(signal)).toEqual(signal);
+    expect(parseOffscreenMessage({ ...signal, displayName: '  ' })).toEqual(signal);
+    expect(parseOffscreenMessage({ ...signal, displayName: ' Ada ' })).toEqual({
+      ...signal,
+      displayName: 'Ada',
+    });
+    expect(parseOffscreenMessage({ ...signal, participantId: ' ' })).toBeNull();
+    expect(parseOffscreenMessage({ ...signal, at: Number.NaN })).toBeNull();
+  });
+
   it('accept messages only for their own target', () => {
     const start = { target: 'background', type: 'recording.start' };
     expect(parseBackgroundMessage(start)).toEqual(start);

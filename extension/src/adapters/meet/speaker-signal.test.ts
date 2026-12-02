@@ -39,6 +39,14 @@ function makeMockElement(data: MockDomNode): Element {
 }
 
 function matches(data: MockDomNode, selector: string): boolean {
+  if (selector === 'button, [role="button"]') return data.attributes?.['role'] === 'button';
+  if (selector.includes('[role="listitem"]')) {
+    return (
+      selector.includes('Participants') &&
+      data.attributes?.['role'] === 'listitem' &&
+      data.parent?.attributes?.['aria-label'] === 'Participants'
+    );
+  }
   const cls = data.attributes?.['class'] ?? '';
   const classes = cls.split(/\s+/);
   if (selector.includes('sxlEM') && classes.includes('sxlEM')) return true;
@@ -364,7 +372,7 @@ describe('Meet Active-Speaker Signal Adapter (S1-08)', () => {
       expect(detectActiveSpeakers(tile('Neha Kapoor'))[0]?.participantId).toMatch(
         /^p_[0-9a-f]{8}$/,
       );
-      expect(detectActiveSpeakers(tile(null))[0]?.participantId).toBe('slot-3');
+      expect(detectActiveSpeakers(tile(null))).toEqual([]);
     });
 
     it('ignores elements with data-is-speaking="false"', () => {
@@ -407,6 +415,132 @@ describe('Meet Active-Speaker Signal Adapter (S1-08)', () => {
         { participantId: 'self-tile', displayName: 'Gaurav', isSelf: true },
         { participantId: 'p9', displayName: 'Neha Kapoor', isSelf: false },
       ]);
+    });
+
+    it('merges panel-only names with the tiles using stable IDs where available', () => {
+      const root: MockDomNode = {
+        children: [
+          {
+            attributes: { 'data-participant-id': 'tile-id' },
+            children: [{ attributes: { 'aria-label': 'More options for Alice' } }],
+          },
+          { attributes: { 'data-participant-id': 'unnamed-tile-id' } },
+          {
+            attributes: { role: 'list', 'aria-label': 'Participants' },
+            children: [
+              {
+                attributes: { role: 'listitem', 'data-participant-id': 'tile-id' },
+                textContent: 'alice',
+              },
+              {
+                attributes: { role: 'listitem', 'data-participant-id': 'unnamed-tile-id' },
+                textContent: 'Neha Kapoor',
+              },
+              {
+                attributes: { role: 'listitem', 'data-participant-id': 'remote-id' },
+                textContent: 'Alice',
+              },
+              { attributes: { role: 'listitem' }, textContent: 'Alice' },
+              { attributes: { role: 'listitem' }, textContent: 'Evan (You)' },
+              {
+                attributes: { role: 'listitem' },
+                textContent: 'More options Pin to the screen',
+                children: [{ attributes: { 'aria-label': 'More options for Priya' } }],
+              },
+              { attributes: { role: 'listitem' }, textContent: 'Same Name' },
+              { attributes: { role: 'listitem' }, textContent: 'Same Name' },
+              { attributes: { role: 'listitem' }, textContent: 'Someone (someone@example.org)' },
+              {
+                attributes: { role: 'listitem' },
+                textContent: 'Pin to the screen',
+                children: [{ attributes: { role: 'button' }, textContent: 'Pin to the screen' }],
+              },
+            ],
+          },
+        ],
+      };
+      expect(detectParticipantTiles(makeMockElement(root))).toEqual([
+        { participantId: 'tile-id', displayName: 'Alice', isSelf: false },
+        { participantId: 'unnamed-tile-id', displayName: 'Neha Kapoor', isSelf: false },
+        { participantId: 'remote-id', displayName: 'Alice', isSelf: false },
+        {
+          participantId: expect.stringMatching(/^p_[a-f0-9]{8}$/),
+          displayName: 'Evan',
+          isSelf: true,
+        },
+        {
+          participantId: expect.stringMatching(/^p_[a-f0-9]{8}$/),
+          displayName: 'Priya',
+          isSelf: false,
+        },
+      ]);
+    });
+
+    it('prefers stable panel IDs while retaining separate people with the same name', () => {
+      const doc = makeMockElement({
+        children: [
+          {
+            attributes: { class: 'oZRSLe' },
+            children: [{ attributes: { 'aria-label': 'More options for Alice' } }],
+          },
+          {
+            attributes: { class: 'oZRSLe', 'data-self-name': 'Evan' },
+            children: [{ attributes: { 'aria-label': 'More options for Evan' } }],
+          },
+          {
+            attributes: { role: 'list', 'aria-label': 'Participants' },
+            children: [
+              {
+                attributes: { role: 'listitem', 'data-participant-id': 'alice-1' },
+                textContent: 'Alice',
+              },
+              {
+                attributes: { role: 'listitem', 'data-participant-id': 'alice-2' },
+                textContent: 'Alice',
+              },
+              {
+                attributes: { role: 'listitem', 'data-participant-id': 'evan' },
+                textContent: 'Evan',
+              },
+            ],
+          },
+        ],
+      });
+
+      expect(detectParticipantTiles(doc)).toEqual([
+        { participantId: 'alice-1', displayName: 'Alice', isSelf: false },
+        { participantId: 'alice-2', displayName: 'Alice', isSelf: false },
+        { participantId: 'evan', displayName: 'Evan', isSelf: true },
+      ]);
+    });
+
+    it('uses a unique People panel self marker for the matching tile and its speaking signal', () => {
+      const localTile: MockDomNode = {
+        attributes: { 'data-participant-id': 'evan' },
+        children: [
+          { attributes: { 'aria-label': 'More options for Evan' } },
+          { attributes: { 'data-is-speaking': 'true' } },
+        ],
+      };
+      const panel: MockDomNode = {
+        attributes: { role: 'list', 'aria-label': 'Participants' },
+        children: [{ attributes: { role: 'listitem' }, textContent: 'Evan (You)' }],
+      };
+      const doc = makeMockElement({ children: [localTile, panel] });
+
+      const local = { participantId: 'evan', displayName: 'Evan', isSelf: true };
+      expect(detectParticipantTiles(doc)).toEqual([local]);
+      expect(detectActiveSpeakers(doc)).toEqual([local]);
+
+      panel.children?.push({
+        attributes: { role: 'listitem', 'data-participant-id': 'another-evan' },
+        textContent: 'Evan',
+      });
+      expect(detectParticipantTiles(doc)).toEqual([
+        { ...local, isSelf: false },
+        { participantId: 'another-evan', displayName: 'Evan', isSelf: false },
+      ]);
+      expect(detectActiveSpeakers(doc)).toEqual([{ ...local, isSelf: false }]);
     });
   });
 

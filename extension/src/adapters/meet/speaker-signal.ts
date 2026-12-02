@@ -10,8 +10,13 @@
  * - AGENTS §7: Logs must not contain participant names or emails; log IDs and counts only.
  */
 
-import { cleanParticipantName } from './metadata.ts';
-import { PARTICIPANT_SELECTORS, SPEAKER_SELECTORS, type SelectorDescriptor } from './selectors.ts';
+import {
+  cleanParticipantName,
+  extractPeoplePanelParticipants,
+  findParentParticipantTile,
+  isSelfParticipantTile,
+} from './metadata.ts';
+import { PARTICIPANT_SELECTORS, SPEAKER_SELECTORS } from './selectors.ts';
 
 export interface ActiveSpeakerInfo {
   readonly participantId: string;
@@ -29,24 +34,6 @@ export interface ActiveSpeakerObserverOptions {
   readonly silenceResetMs?: number;
 }
 
-/**
- * Searches up the DOM tree from an element to find its parent participant tile.
- */
-function findParentParticipantTile(
-  element: Element,
-  tileDescriptor: SelectorDescriptor = SPEAKER_SELECTORS.participantTile,
-): Element | null {
-  for (const selector of tileDescriptor.selectors) {
-    try {
-      const match = element.closest(selector);
-      if (match !== null) return match;
-    } catch {
-      continue;
-    }
-  }
-  return null;
-}
-
 /** FNV-1a (32-bit) as hex: stable per name within a call, not reversible at a glance. */
 export function nameHash(name: string): string {
   let hash = 0x811c9dc5;
@@ -61,22 +48,13 @@ export function nameHash(name: string): string {
  * Extracts participant identity from a video tile element.
  */
 function extractTileIdentity(tile: Element): ActiveSpeakerInfo | null {
-  // 1. Direct ID attributes from Meet DOM. The participant IDs follow a person for the call;
-  // `data-allocation-id` names a video slot that Meet reassigns as people move, so it is used
-  // only when there is no name to derive a stable ID from (speaker naming, S3-04).
+  // Participant IDs follow people for the call. Meet reassigns allocation IDs as people move.
   const participantId =
     tile.getAttribute('data-participant-id') ?? tile.getAttribute('data-requested-participant-id');
-  const slotId = tile.getAttribute('data-allocation-id');
 
-  // Check self indicator
-  const hasSelfAttr =
-    tile.getAttribute('data-self-name') !== null ||
-    tile.querySelector('div[data-self-name]') !== null ||
-    tile.querySelector('[aria-label*="Backgrounds" i], [aria-label*="Reframe" i]') !== null;
-
-  // 2. Extract display name from tile label buttons or text
+  // Extract display name from tile label buttons or text.
   let displayName: string | undefined;
-  let isSelf = hasSelfAttr;
+  let isSelf = isSelfParticipantTile(tile);
 
   for (const selector of PARTICIPANT_SELECTORS.tileNameLabel.selectors) {
     try {
@@ -110,7 +88,7 @@ function extractTileIdentity(tile: Element): ActiveSpeakerInfo | null {
       ? participantId
       : displayName !== undefined
         ? `p_${nameHash(displayName.toLowerCase().replace(/\s+/g, ' ').trim())}`
-        : slotId;
+        : null;
 
   if (resolvedId === null) {
     return null;
@@ -153,28 +131,111 @@ export function detectActiveSpeakers(container: ParentNode): ActiveSpeakerInfo[]
     }
   }
 
-  return speakers;
+  if (!speakers.some((speaker) => !speaker.isSelf)) return speakers;
+  const panel = extractPeoplePanelParticipants(container);
+  if (!panel.some((person) => person.isSelf)) return speakers;
+
+  const roster = collectRoster(container, panel);
+  return speakers.map((speaker) => {
+    const identified = roster.find((person) => person.participantId === speaker.participantId);
+    if (identified?.isSelf) return { ...speaker, isSelf: true };
+
+    const name = speaker.displayName?.toLowerCase();
+    if (name === undefined || speaker.participantId !== `p_${nameHash(name)}`) return speaker;
+    if (panel.filter((person) => person.displayName.toLowerCase() === name).length !== 1) {
+      return speaker;
+    }
+    const sameName = roster.filter((person) => person.displayName?.toLowerCase() === name);
+    return sameName.length === 1 && sameName[0]?.isSelf ? { ...speaker, isSelf: true } : speaker;
+  });
 }
 
 /**
- * Everyone Meet shows a tile for (FR-DET-04), with the same IDs as the active-speaker signal, so
- * the gateway learns who is in the call even when nobody's talking mark is read. Only tiles with a
- * name count; the user's own tile is included and marked `isSelf`.
+ * The visible meeting roster (FR-DET-04), preferring tile identities to keep the same IDs as
+ * active-speaker signals. The People panel also lists participants whose tiles aren't visible.
  */
 export function detectParticipantTiles(container: ParentNode): ActiveSpeakerInfo[] {
+  return collectRoster(container, extractPeoplePanelParticipants(container));
+}
+
+function collectRoster(
+  container: ParentNode,
+  panel: ReturnType<typeof extractPeoplePanelParticipants>,
+): ActiveSpeakerInfo[] {
   const people = new Map<string, ActiveSpeakerInfo>();
   for (const selector of SPEAKER_SELECTORS.participantTile.selectors) {
     try {
       for (const tile of container.querySelectorAll(selector)) {
+        if (PARTICIPANT_SELECTORS.peoplePanelList.selectors.some((row) => tile.closest(row))) {
+          continue;
+        }
         const identity = extractTileIdentity(tile);
-        if (identity?.displayName === undefined || people.has(identity.participantId)) continue;
+        if (identity === null || people.get(identity.participantId)?.displayName !== undefined) {
+          continue;
+        }
         people.set(identity.participantId, identity);
       }
     } catch {
       continue;
     }
   }
-  return [...people.values()];
+  const unidentified = new Map<string, ActiveSpeakerInfo | null>();
+  const stableIdsByName = new Map<string, Set<string>>();
+  for (const { element, displayName, isSelf } of panel) {
+    const name = displayName.toLowerCase();
+    const fallbackId = `p_${nameHash(name)}`;
+    const id =
+      element.getAttribute('data-participant-id') ||
+      element.getAttribute('data-requested-participant-id');
+    if (id) {
+      const tile = people.get(id);
+      people.set(id, {
+        participantId: id,
+        displayName: tile?.displayName ?? displayName,
+        isSelf: isSelf || (tile?.isSelf ?? false),
+      });
+      const ids = stableIdsByName.get(name) ?? new Set<string>();
+      ids.add(id);
+      stableIdsByName.set(name, ids);
+    } else {
+      // A name alone cannot disambiguate rows with the same label or override a tile identity.
+      unidentified.set(
+        name,
+        unidentified.has(name) ? null : { participantId: fallbackId, displayName, isSelf },
+      );
+    }
+  }
+
+  for (const [name, ids] of stableIdsByName) {
+    const fallbackId = `p_${nameHash(name)}`;
+    const fallback = people.get(fallbackId);
+    if (fallback?.displayName?.toLowerCase() !== name || ids.has(fallbackId)) continue;
+    people.delete(fallbackId);
+    // A self-marked hash tile can only identify a panel row when it has one possible match.
+    if (fallback.isSelf && ids.size === 1 && !unidentified.has(name)) {
+      const sameName = [...people.values()].filter(
+        (entry) => entry.displayName?.toLowerCase() === name,
+      );
+      const match = sameName[0];
+      if (sameName.length === 1 && match !== undefined && ids.has(match.participantId)) {
+        people.set(match.participantId, { ...match, isSelf: true });
+      }
+    }
+  }
+
+  for (const [name, person] of unidentified) {
+    if (person === null || stableIdsByName.has(name)) continue;
+    const sameName = [...people.values()].filter(
+      (entry) => entry.displayName?.toLowerCase() === name,
+    );
+    const match = sameName[0];
+    if (sameName.length === 0 && !people.has(person.participantId)) {
+      people.set(person.participantId, person);
+    } else if (sameName.length === 1 && match !== undefined && person.isSelf) {
+      people.set(match.participantId, { ...match, isSelf: true });
+    }
+  }
+  return [...people.values()].filter((person) => person.displayName !== undefined);
 }
 
 /**

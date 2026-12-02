@@ -16,7 +16,16 @@ import {
   type ConsentChoice,
   type MeetCallState,
 } from '../messages.ts';
-import { parseParticipants, type ParticipantName } from './speaker-label.ts';
+import {
+  EMPTY_REMOTE_ROSTER,
+  metadataRemotes,
+  observeRemoteParticipants,
+  parseParticipants,
+  parseRemoteObservation,
+  soleRemoteName,
+  type ParticipantName,
+  type RemoteRoster,
+} from './speaker-label.ts';
 import { applyTranscript, EMPTY_TRANSCRIPT, type TranscriptView } from './transcript-model.ts';
 
 /**
@@ -109,6 +118,12 @@ export interface MeetInfo {
 }
 
 const PARTICIPANTS_REFRESH_MS = 15_000;
+const EMPTY_MEET_INFO: MeetInfo = {
+  callState: null,
+  meetingCode: null,
+  participants: [],
+  health: null,
+};
 
 function parseHealth(value: unknown): SelectorHealth | null {
   const report = (value as { healthReport?: unknown } | null)?.healthReport;
@@ -141,22 +156,26 @@ function parseMeetingCode(value: unknown): string | null {
  * re-reads names only on call-state changes, so the panel also asks periodically.
  */
 export function useMeetInfo(tabId: number | null): MeetInfo {
-  const [info, setInfo] = useState<MeetInfo>({
-    callState: null,
-    meetingCode: null,
-    participants: [],
-    health: null,
-  });
+  const [snapshot, setSnapshot] = useState<{ tabId: number; info: MeetInfo } | null>(null);
   useEffect(() => {
+    setSnapshot(null);
     if (tabId === null) return;
+    let active = true;
     const merge = (value: unknown): void => {
+      if (!active) return;
       const callState = parseMeetCallState(value) ?? parseReplyState(value);
-      setInfo((prev) => ({
-        callState: callState ?? prev.callState,
-        meetingCode: parseMeetingCode(value) ?? prev.meetingCode,
-        participants: parseParticipants(value) ?? prev.participants,
-        health: parseHealth(value) ?? prev.health,
-      }));
+      setSnapshot((previous) => {
+        const info = previous?.tabId === tabId ? previous.info : EMPTY_MEET_INFO;
+        return {
+          tabId,
+          info: {
+            callState: callState ?? info.callState,
+            meetingCode: parseMeetingCode(value) ?? info.meetingCode,
+            participants: parseParticipants(value) ?? info.participants,
+            health: parseHealth(value) ?? info.health,
+          },
+        };
+      });
     };
     const onMessage = (message: unknown, sender: unknown): boolean => {
       if (senderTabId(sender) === tabId && parseMeetCallState(message) !== null) merge(message);
@@ -173,11 +192,12 @@ export function useMeetInfo(tabId: number | null): MeetInfo {
     refresh();
     const timer = setInterval(refresh, PARTICIPANTS_REFRESH_MS);
     return () => {
+      active = false;
       chrome.runtime.onMessage.removeListener(onMessage);
       clearInterval(timer);
     };
   }, [tabId]);
-  return info;
+  return snapshot?.tabId === tabId ? snapshot.info : EMPTY_MEET_INFO;
 }
 
 function parseReplyState(value: unknown): MeetCallState | null {
@@ -185,6 +205,58 @@ function parseReplyState(value: unknown): MeetCallState | null {
   return state === 'home' || state === 'lobby' || state === 'in_call' || state === 'ended'
     ? state
     : null;
+}
+
+/** Name a remote lane only while the observed roster supports one person for this recording. */
+export function useLiveRemoteName(
+  state: CaptureState,
+  panelTabId: number | null,
+  participants: readonly ParticipantName[],
+): string | undefined {
+  const { sessionId, startedAt, tabId } = state;
+  const scope =
+    (state.status === 'recording' ||
+      state.status === 'paused' ||
+      state.status === 'reconnecting') &&
+    tabId !== null &&
+    tabId === panelTabId &&
+    startedAt !== null &&
+    sessionId !== null
+      ? `${tabId}:${startedAt}:${sessionId}`
+      : null;
+  const [observed, setObserved] = useState<{ scope: string; roster: RemoteRoster } | null>(null);
+  useEffect(() => {
+    if (scope === null) return;
+    setObserved((previous) => ({
+      scope,
+      roster: observeRemoteParticipants(
+        previous?.scope === scope ? previous.roster : EMPTY_REMOTE_ROSTER,
+        'metadata',
+        metadataRemotes(participants),
+      ),
+    }));
+  }, [scope, participants]);
+  useEffect(() => {
+    if (scope === null || startedAt === null) return;
+    const onMessage = (message: unknown, sender: unknown): boolean => {
+      if (senderTabId(sender) !== tabId) return false;
+      const update = parseRemoteObservation(message);
+      if (update === null || update.at < startedAt) return false;
+      setObserved((previous) => ({
+        scope,
+        roster: observeRemoteParticipants(
+          previous?.scope === scope ? previous.roster : EMPTY_REMOTE_ROSTER,
+          'identified',
+          update.participants,
+          update.hasNamedTileRoster,
+        ),
+      }));
+      return false;
+    };
+    chrome.runtime.onMessage.addListener(onMessage);
+    return () => chrome.runtime.onMessage.removeListener(onMessage);
+  }, [scope, startedAt, tabId]);
+  return observed?.scope === scope ? soleRemoteName(observed.roster) : undefined;
 }
 
 export interface Levels {

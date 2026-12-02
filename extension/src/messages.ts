@@ -128,7 +128,7 @@ export type OffscreenMessage =
       target: 'offscreen';
       type: 'capture.speaker';
       participantId: string;
-      displayName: string;
+      displayName?: string;
       /** When Meet showed the change (wall clock, ms): the recorder maps it to the session clock. */
       at: number;
     }
@@ -492,8 +492,7 @@ export function parseAccessTokenReply(value: unknown): AccessTokenReply {
 }
 
 /**
- * Meet's active-speaker signal for the recorder: Meet's participant ID for this call and the
- * display name as shown, both bounded like the capture-event contract (`UntrustedName`).
+ * Meet's active-speaker signal for the recorder. The roster can supply the name separately.
  */
 export function parseSpeakerSignal(
   message: Record<string, unknown>,
@@ -501,12 +500,12 @@ export function parseSpeakerSignal(
   const id = typeof message.participantId === 'string' ? message.participantId.trim() : '';
   const name = typeof message.displayName === 'string' ? message.displayName.trim() : '';
   const at = typeof message.at === 'number' && Number.isFinite(message.at) ? message.at : null;
-  if (id === '' || id.length > 200 || name === '' || at === null) return null;
+  if (id === '' || id.length > 200 || at === null) return null;
   return {
     target: 'offscreen',
     type: 'capture.speaker',
     participantId: id,
-    displayName: name.slice(0, 200),
+    ...(name === '' ? {} : { displayName: name.slice(0, 200) }),
     at,
   };
 }

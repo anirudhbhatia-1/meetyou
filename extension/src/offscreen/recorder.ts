@@ -63,10 +63,10 @@ export interface Recorder {
   /** Opens another microphone as the `me` lane (§9 "Choose microphone"); see `CaptureSession`. */
   attachMic(deviceId: string | null): Promise<string | null>;
   /**
-   * Meet says this participant is talking now (S3-04): the gateway gets `participant.joined` the
-   * first time (or when the name changes) and `speaker.active` each time, on the session clock.
+   * Meet says this participant is talking now (S3-04). The gateway can match the timestamp to a
+   * name learned from either a speaker tile or a roster observation.
    */
-  noteSpeaker(participantId: string, displayName: string, shownAt: number): void;
+  noteSpeaker(participantId: string, displayName: string | undefined, shownAt: number): void;
   /**
    * The other people Meet shows (S3-04): each new one (or a changed name) becomes
    * `participant.joined`, so the pipeline knows a two-person call even without talking marks.
@@ -384,7 +384,7 @@ export async function startRecorder(options: {
       // Nothing about the call is kept while the user paused the recording.
       if (paused) return;
       const at = sessionAt(shownAt);
-      noteJoined(participantId, displayName, at);
+      if (displayName !== undefined) noteJoined(participantId, displayName, at);
       emit({ type: 'speaker.active', sessionId, participantId, at });
     },
     noteParticipants(participants, shownAt) {

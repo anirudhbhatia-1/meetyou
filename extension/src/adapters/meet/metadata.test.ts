@@ -20,6 +20,8 @@ import {
 interface MockElement {
   textContent?: string;
   getAttribute?(attr: string): string | null;
+  closest?(selector: string): MockElement | null;
+  querySelector?(selector: string): MockElement | null;
 }
 
 function createMockContainer(
@@ -48,6 +50,8 @@ function createMockContainer(
               ({
                 textContent: item.textContent ?? '',
                 getAttribute: (attr: string) => item.getAttribute?.(attr) ?? null,
+                closest: (sel: string) => item.closest?.(sel) ?? null,
+                querySelector: (sel: string) => item.querySelector?.(sel) ?? null,
               }) as unknown as Element,
           );
         }
@@ -257,6 +261,23 @@ describe('extractParticipants', () => {
     const participants = extractParticipants(dom);
     expect(participants).toHaveLength(1);
     expect(participants[0]).toEqual({ displayName: 'Alice', isSelf: true });
+  });
+
+  it('recognizes the local tile from controls when its name has no self suffix', () => {
+    const dom = createMockContainer({
+      'button[aria-label*="More options for " i]': {
+        getAttribute: (attr) => (attr === 'aria-label' ? 'More options for Alice' : null),
+        closest: (selector) =>
+          selector === 'div[data-participant-id]'
+            ? {
+                getAttribute: () => null,
+                querySelector: (control) =>
+                  control.includes('Reframe') ? { textContent: 'Reframe' } : null,
+              }
+            : null,
+      },
+    });
+    expect(extractParticipants(dom)).toEqual([{ displayName: 'Alice', isSelf: true }]);
   });
 
   it('ignores UI junk and email elements in participant tiles', () => {
