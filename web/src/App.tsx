@@ -150,7 +150,16 @@ export function App() {
         void boot.api
           .signOut()
           .catch(() => undefined)
-          .finally(() => signedOut(clientId));
+          .finally(() => {
+            // Leaving on purpose goes to the landing page: kept, the current hash (#/settings) is a
+            // deep link and would show the sign-in card. Replaced, so Back does not return to it.
+            window.history.replaceState(
+              null,
+              '',
+              window.location.pathname + window.location.search,
+            );
+            signedOut(clientId);
+          });
       }}
     />
   );
