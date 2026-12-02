@@ -3,7 +3,7 @@ import process from 'node:process';
 
 import { generateSigningJwk, loadKeyRing, TokenService } from '@meetyou/auth';
 import { encodeAudioFrame, newUlid, ServerMessage, type Lane } from '@meetyou/contracts';
-import { createMeetingForSession } from '@meetyou/db';
+import { createMeetingForSession, meetParticipantNames } from '@meetyou/db';
 import { createTestDb } from '@meetyou/db/testing';
 import { DEEPGRAM_CAPABILITIES, type SttProvider, type SttResult } from '@meetyou/providers';
 import { sql } from 'kysely';
@@ -231,6 +231,103 @@ describe('gateway failover (S2-04 "kill an instance")', () => {
     expect(refused.messages.find((m) => m.type === 'error')).toMatchObject({
       code: 'session_ended',
     });
+  });
+});
+
+describe('gateway failover keeps live names in the keyterms', () => {
+  it('reloads the names Meet showed before the takeover', async () => {
+    const env = await createTestDb();
+    try {
+      const signIn = await env.db.signInGoogleUser(
+        { googleSub: 'sub-1', email: 'a@example.com', displayName: 'A' },
+        {
+          userId: `usr_${newUlid()}`,
+          workspaceId: `ws_${newUlid()}`,
+          membershipId: `mem_${newUlid()}`,
+          settingsId: `set_${newUlid()}`,
+        },
+      );
+      const workspaceId = signIn.workspaceId ?? '';
+      const sessionId = `ses_${newUlid()}`;
+      const meetingId = `mtg_${newUlid()}`;
+      await env.db.inWorkspace(workspaceId, async (tx) => {
+        await createMeetingForSession(tx, {
+          id: meetingId,
+          workspaceId,
+          sessionId,
+          externalMeetingCode: 'abc-defg-hij',
+          startedAt: new Date(),
+        });
+        await sql`insert into glossary_terms (id, workspace_id, term)
+                  values (${`gt_${newUlid()}`}, ${workspaceId}, 'Minutes')`.execute(tx);
+      });
+      const streamTokens = new TokenService(await loadKeyRing([await generateSigningJwk('k1')]));
+      const issue = async () =>
+        (await streamTokens.issueStreamToken({ sessionId, workspaceId, lanes: ['me', 'them'] }))
+          .token;
+      const opened: (readonly string[] | undefined)[] = [];
+      const stt = scriptedStt();
+      const recordingStt: SttProvider = {
+        ...stt,
+        open: (input, handlers, options) => {
+          opened.push(options?.keyterms);
+          return stt.open(input, handlers, options);
+        },
+      };
+      // Shared by both instances, as storage, Redis and Postgres are in staging.
+      const shared = {
+        store: new MemoryChunkStore(),
+        registry: new MemorySessionRegistry(),
+        stt: recordingStt,
+        devEndpoints: false,
+        db: env.db,
+        streamTokens,
+        videoFinalize: 'off' as const,
+      };
+      const hostA = await listen(createGateway(shared));
+      const hostB = await listen(createGateway(shared));
+
+      const first = new Client(hostA, await issue());
+      await first.opened;
+      first.hello(sessionId);
+      await first.until((m) => m.some((x) => x.type === 'ready'));
+      first.send('them', 0, 99);
+      await first.until(() => first.ack('them') === 99);
+      first.socket.send(
+        JSON.stringify({
+          type: 'event',
+          seq: 0,
+          event: {
+            type: 'participant.joined',
+            sessionId,
+            participantId: 'meet-1',
+            displayName: 'Neha',
+            at: 100,
+          },
+        }),
+      );
+      await vi.waitFor(async () => {
+        const names = await env.db.inWorkspace(workspaceId, (tx) =>
+          meetParticipantNames(tx, meetingId),
+        );
+        expect(names).toEqual(['Neha']);
+      });
+
+      // Instance A dies; B takes the session over and opens new STT streams.
+      await gateways.shift()?.close();
+      await first.closed;
+      opened.length = 0;
+      const second = new Client(hostB, await issue());
+      await second.opened;
+      second.hello(sessionId, { me: -1, them: 99 });
+      await second.until((m) => m.some((x) => x.type === 'ready'));
+      second.send('them', 100, 199);
+      await second.until(() => second.ack('them') === 199);
+      expect(opened[0]).toEqual(['Minutes', 'Neha']);
+      second.socket.close();
+    } finally {
+      await env.close();
+    }
   });
 });
 

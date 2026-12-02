@@ -9,6 +9,7 @@ import {
   createMeetingForSession,
   glossaryTerms,
   meetingForSession,
+  meetParticipantNames,
   type Db,
 } from '@meetyou/db';
 import type { DisplayTextPolicy } from '@meetyou/hinglish';
@@ -241,7 +242,7 @@ export function createGateway(options: GatewayOptions): Gateway {
   );
   sweep.unref();
 
-  const holdSession = (record: SessionRecord): StreamSession => {
+  const holdSession = (record: SessionRecord, names: readonly string[] = []): StreamSession => {
     const { sessionId } = record;
     const session = new StreamSession({
       sessionId,
@@ -252,6 +253,7 @@ export function createGateway(options: GatewayOptions): Gateway {
       sink,
       ...(options.display !== undefined ? { display: options.display } : {}),
       keyterms: record.keyterms,
+      names,
       resume: { codec: record.codec, needsBatch: record.needsBatch },
       onState: (patch) => {
         registry.update(sessionId, patch).catch((error: unknown) => {
@@ -315,8 +317,16 @@ export function createGateway(options: GatewayOptions): Gateway {
       }
       if (record === null || record.ended) return null;
       if (tokenWorkspace !== undefined && record.workspaceId !== tokenWorkspace) return null;
-      log('session.taken_over', { sessionId });
-      return sessions.get(sessionId) ?? holdSession(record);
+      // Names Meet showed before a failover live only in the old instance's memory; the
+      // participants table has them, so later mentions stay spelled right.
+      const names =
+        options.db === undefined
+          ? []
+          : await options.db.inWorkspace(record.workspaceId, (tx) =>
+              meetParticipantNames(tx, record.meetingId),
+            );
+      log('session.taken_over', { sessionId, nameCount: names.length });
+      return sessions.get(sessionId) ?? holdSession(record, names);
     })();
     loading.set(sessionId, load);
     try {

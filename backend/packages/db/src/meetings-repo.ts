@@ -223,6 +223,21 @@ export async function glossaryTerms(tx: WorkspaceTx): Promise<string[]> {
   return rows.map((r) => r.term);
 }
 
+/**
+ * Names Meet showed in a recording, oldest first: the gateway reloads them when it takes a live
+ * session over from a failed instance, so they stay in the STT keyterms.
+ */
+export async function meetParticipantNames(tx: WorkspaceTx, meetingId: string): Promise<string[]> {
+  const rows = await tx
+    .selectFrom('participants')
+    .select('displayName')
+    .where('meetingId', '=', meetingId)
+    .where('source', '=', 'dom')
+    .orderBy('createdAt')
+    .execute();
+  return rows.map((r) => r.displayName);
+}
+
 /** A recording starts this close to its calendar event's times (ADR-0013). */
 const EVENT_MATCH_MS = 30 * 60 * 1000;
 

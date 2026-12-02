@@ -138,6 +138,8 @@ export class StreamSession {
     onState?: (patch: SessionPatch) => void;
     /** Workspace glossary for the STT provider. */
     keyterms?: readonly string[];
+    /** Names Meet showed before a takeover; they join the keyterms like names learned live. */
+    names?: readonly string[];
     /** State recorded by an earlier instance (takeover after a crash, §6.2). */
     resume?: { codec: Codec | null; needsBatch: boolean };
   }) {
@@ -147,6 +149,7 @@ export class StreamSession {
     this.meetingId = options.meetingId ?? options.sessionId;
     this.#onState = options.onState ?? (() => undefined);
     this.#glossary = options.keyterms ?? [];
+    for (const name of options.names ?? []) this.#learnName(name);
     this.#codec = options.resume?.codec ?? null;
     this.#needsBatch = options.resume?.needsBatch ?? false;
     this.#store = options.store;
