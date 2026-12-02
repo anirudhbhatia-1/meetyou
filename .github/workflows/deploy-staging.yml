@@ -45,12 +45,17 @@ jobs:
           tenant-id: ${{ vars.AZURE_TENANT_ID }}
           subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
 
+      - uses: docker/setup-buildx-action@v3
+
+      # Layer cache in the registry itself (S5-C2): unchanged dependency layers are not rebuilt.
       - name: Build and push images
         run: |
           az acr login --name "${REGISTRY%%.*}"
           for app in api gateway worker web migrate smoke; do
-            docker build -f "Dockerfile.$app" -t "$REGISTRY/$app:$TAG" .
-            docker push "$REGISTRY/$app:$TAG"
+            docker buildx build -f "Dockerfile.$app" -t "$REGISTRY/$app:$TAG" \
+              --cache-from "type=registry,ref=$REGISTRY/$app:buildcache" \
+              --cache-to "type=registry,ref=$REGISTRY/$app:buildcache,mode=max" \
+              --push .
           done
 
       # First run (runbook A.6): the images exist before Terraform creates the apps, so the
@@ -70,6 +75,16 @@ jobs:
         run: |
           az containerapp job update --name "$PREFIX-migrate" --resource-group "$RG" --image "$REGISTRY/migrate:$TAG" -o none
           ./.github/scripts/run-aca-job.sh "$PREFIX-migrate" "$RG"
+
+      # What runs now, so a failed rollout can go back to it (S5-C1).
+      - name: Remember the running images
+        id: previous
+        if: steps.apps.outputs.ready == 'true'
+        run: |
+          for app in worker api gateway web; do
+            image=$(az containerapp show --name "$PREFIX-$app" --resource-group "$RG" --query "properties.template.containers[0].image" -o tsv)
+            echo "$app=$image" >> "$GITHUB_OUTPUT"
+          done
 
       # Worker first: it installs the queue schema the gateway and API enqueue into.
       - name: Deploy apps
@@ -99,3 +114,21 @@ jobs:
         run: |
           az containerapp job update --name "$PREFIX-smoke" --resource-group "$RG" --image "$REGISTRY/smoke:$TAG" -o none
           ./.github/scripts/run-aca-job.sh "$PREFIX-smoke" "$RG"
+
+      # The apps go back to the images they ran before; the database stays migrated (migrations
+      # only add, so the previous images keep working against it).
+      - name: Roll back the apps
+        if: failure() && steps.previous.outcome == 'success'
+        env:
+          PREVIOUS_WORKER: ${{ steps.previous.outputs.worker }}
+          PREVIOUS_API: ${{ steps.previous.outputs.api }}
+          PREVIOUS_GATEWAY: ${{ steps.previous.outputs.gateway }}
+          PREVIOUS_WEB: ${{ steps.previous.outputs.web }}
+        run: |
+          for pair in "worker=$PREVIOUS_WORKER" "api=$PREVIOUS_API" "gateway=$PREVIOUS_GATEWAY" "web=$PREVIOUS_WEB"; do
+            app=${pair%%=*}
+            image=${pair#*=}
+            [ -n "$image" ] || continue
+            az containerapp update --name "$PREFIX-$app" --resource-group "$RG" --image "$image" -o none
+          done
+          echo "::error::Rollout failed; the apps were rolled back to their previous images."

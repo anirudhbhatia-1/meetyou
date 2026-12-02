@@ -8,6 +8,45 @@ on:
 jobs:
   check:
     runs-on: ubuntu-latest
+    # The Redis contract tests (gateway registry, API rate limits and idempotency) skip without it.
+    services:
+      redis:
+        image: redis:7-alpine
+        ports: ['6379:6379']
+    steps:
+      - uses: actions/checkout@v5
+      - uses: pnpm/action-setup@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      # video.finalize tests skip without the ffmpeg binary the worker image ships (S5-C2).
+      - run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends ffmpeg
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm format:check
+      - run: pnpm lint
+      - run: pnpm typecheck
+      - run: pnpm test
+        env:
+          REDIS_URL: redis://localhost:6379
+      # The bundles were never built in CI: a broken esbuild/vite config reached a green main
+      # (2026-11-09 audit). The staging extension build also checks the manifest copy.
+      - run: pnpm --filter ./extension run build:staging
+      - run: pnpm --filter ./web run build
+
+  # The unit tests run on PGlite; this applies the migrations to a real Postgres as a non-superuser
+  # role, as staging does, re-runs them and checks row-level security (S5-C1).
+  migrations:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s
+          --health-retries 12
     steps:
       - uses: actions/checkout@v5
       - uses: pnpm/action-setup@v5
@@ -16,14 +55,16 @@ jobs:
           node-version-file: .nvmrc
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm format:check
-      - run: pnpm lint
-      - run: pnpm typecheck
-      - run: pnpm test
-      # The bundles were never built in CI: a broken esbuild/vite config reached a green main
-      # (2026-11-09 audit). The staging extension build also checks the manifest copy.
-      - run: pnpm --filter ./extension run build:staging
-      - run: pnpm --filter ./web run build
+      - name: Create the application role and database
+        env:
+          PGPASSWORD: postgres
+        run: |
+          psql -h localhost -U postgres -v ON_ERROR_STOP=1 \
+            -c "CREATE ROLE meetyou_app LOGIN PASSWORD 'ci-only' NOSUPERUSER NOBYPASSRLS NOCREATEROLE NOCREATEDB" \
+            -c "CREATE DATABASE meetyou OWNER meetyou_app"
+      - run: node backend/packages/db/src/migrate-check.ts
+        env:
+          DATABASE_URL: postgres://meetyou_app:ci-only@localhost:5432/meetyou
 
   # infra/azure (ADR-0012): catches broken references and arguments before anyone applies it.
   # No credentials: validate never configures the provider.
