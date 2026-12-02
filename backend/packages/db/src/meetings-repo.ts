@@ -202,6 +202,39 @@ export async function addRealtimeUsage(tx: WorkspaceTx, usage: UsageRecord): Pro
     .execute();
 }
 
+/**
+ * One audio asset per lane (the lane's chunk prefix): retention deletes it (D-02, S2-10) and the
+ * pipeline sets `delete_after` once the notes exist. Bytes and duration are added per save, so
+ * gateway instances that held a session in turn each add their part (S5-H3).
+ */
+export async function addAudioAsset(
+  tx: WorkspaceTx,
+  asset: {
+    workspaceId: string;
+    meetingId: string;
+    lane: Lane;
+    storageKey: string;
+    codec: 'pcm16' | 'opus';
+    bytes: number;
+    durationMs: number;
+  },
+): Promise<void> {
+  await tx
+    .insertInto('audioAssets')
+    .values({
+      id: `aud_${asset.meetingId}_${asset.lane}`,
+      ...asset,
+      deleteAfter: null,
+    })
+    .onConflict((oc) =>
+      oc.column('id').doUpdateSet({
+        bytes: sql<number>`audio_assets.bytes + excluded.bytes`,
+        durationMs: sql<number>`audio_assets.duration_ms + excluded.duration_ms`,
+      }),
+    )
+    .execute();
+}
+
 export interface VideoAssetRow {
   id: string;
   workspaceId: string;

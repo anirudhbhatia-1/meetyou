@@ -1,11 +1,11 @@
 import { newUlid, type Lane, type Segment } from '@meetyou/contracts';
 import {
+  addAudioAsset,
   addRealtimeUsage,
   endMeeting,
   storeSegments,
   upsertVideoAsset,
   type Db,
-  type WorkspaceTx,
 } from '@meetyou/db';
 
 import { summarizeJob, summarizeJobKey } from '@meetyou/pipeline';
@@ -13,7 +13,6 @@ import { enqueue } from '@meetyou/queue';
 import { audioPrefix } from '@meetyou/storage';
 import { traced } from '@meetyou/tracing';
 import { videoFinalizeJob, videoFinalizeJobKey } from '@meetyou/video';
-import { sql } from 'kysely';
 
 import type { ChunkStore, VideoPartInfo } from './chunk-store.ts';
 import type { SessionUsage } from './usage.ts';
@@ -137,7 +136,8 @@ export class DbSink implements SessionSink {
     await this.#db.inWorkspace(target.workspaceId, async (tx) => {
       for (const lane of ['me', 'them'] as const) {
         if (delta.audioMs[lane] === 0 && delta.bytesByLane[lane] === 0) continue;
-        await addAudioAsset(tx, target, lane, usage.codec ?? 'opus', {
+        await addAudioAsset(tx, {
+          ...assetOf(target, lane, usage.codec ?? 'opus'),
           bytes: delta.bytesByLane[lane],
           durationMs: delta.audioMs[lane],
         });
@@ -158,7 +158,7 @@ export class DbSink implements SessionSink {
 
   async audioStarted(target: SessionTarget, lane: Lane, codec: 'pcm16' | 'opus'): Promise<void> {
     await this.#db.inWorkspace(target.workspaceId, (tx) =>
-      addAudioAsset(tx, target, lane, codec, { bytes: 0, durationMs: 0 }),
+      addAudioAsset(tx, { ...assetOf(target, lane, codec), bytes: 0, durationMs: 0 }),
     );
   }
 
@@ -296,35 +296,12 @@ export function usageGrowth(
   };
 }
 
-/**
- * One audio asset per lane (the lane's chunk prefix): retention deletes it (D-02, S2-10) and the
- * pipeline sets `delete_after` once the notes exist. Bytes and duration are added per save.
- */
-async function addAudioAsset(
-  tx: WorkspaceTx,
-  target: SessionTarget,
-  lane: Lane,
-  codec: 'pcm16' | 'opus',
-  growth: { bytes: number; durationMs: number },
-): Promise<void> {
-  await tx
-    .insertInto('audioAssets')
-    .values({
-      id: `aud_${target.meetingId}_${lane}`,
-      workspaceId: target.workspaceId,
-      meetingId: target.meetingId,
-      lane,
-      storageKey: audioPrefix(target.workspaceId, target.meetingId, lane),
-      codec,
-      bytes: growth.bytes,
-      durationMs: growth.durationMs,
-      deleteAfter: null,
-    })
-    .onConflict((oc) =>
-      oc.column('id').doUpdateSet({
-        bytes: sql<number>`audio_assets.bytes + excluded.bytes`,
-        durationMs: sql<number>`audio_assets.duration_ms + excluded.duration_ms`,
-      }),
-    )
-    .execute();
+function assetOf(target: SessionTarget, lane: Lane, codec: 'pcm16' | 'opus') {
+  return {
+    workspaceId: target.workspaceId,
+    meetingId: target.meetingId,
+    lane,
+    storageKey: audioPrefix(target.workspaceId, target.meetingId, lane),
+    codec,
+  };
 }
