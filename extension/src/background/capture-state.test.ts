@@ -276,10 +276,10 @@ describe('badgeFor', () => {
 
 describe('actionTitleFor', () => {
   it('names the state and, while recording, the recorded time', () => {
-    expect(actionTitleFor(recording(), 66_000)).toBe('MeetYou — recording audio and screen 1:05');
+    expect(actionTitleFor(recording(), 66_000)).toBe('Zeno — recording audio and screen 1:05');
     const audioOnly = { ...recording(), video: 'off' as const };
-    expect(actionTitleFor(audioOnly, 66_000)).toBe('MeetYou — taking notes 1:05');
-    expect(actionTitleFor(IDLE_CAPTURE, 0)).toBe('Open MeetYou');
+    expect(actionTitleFor(audioOnly, 66_000)).toBe('Zeno — taking notes 1:05');
+    expect(actionTitleFor(IDLE_CAPTURE, 0)).toBe('Open Zeno');
   });
 });
 

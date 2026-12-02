@@ -20,17 +20,40 @@
   border-right: 1px solid var(--glass-edge);
   padding: 20px 14px;
 }
-/* The signature: the wordmark on full-strength Moonrise (the one bold element; ink on it ≥ 8:1). */
+/* The wordmark sits on the glass like the nav (DESIGN §5.2); the Moonrise signature is the small
+   initial tile (ink on it ≥ 8:1). */
 .wordmark {
-  display: block;
-  margin: 0 0 20px;
-  padding: 18px 14px;
-  border-radius: var(--radius-card);
-  background: var(--moonrise);
-  font: 400 23px var(--font-serif);
-  letter-spacing: -0.01em;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0 0 18px;
+  padding: 8px 10px;
+  border-radius: var(--radius-row);
+  font: 600 22px/1 var(--font-sans);
+  letter-spacing: -0.035em;
   color: var(--ink);
   text-decoration: none;
+}
+a.wordmark:hover {
+  background: var(--hairline-2);
+}
+a.wordmark:focus-visible {
+  outline: 2px solid var(--olive-line);
+  outline-offset: 2px;
+}
+.wordmark-glyph {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 1.3em;
+  height: 1.3em;
+  border-radius: 0.36em;
+  background: var(--moonrise);
+  box-shadow: inset 0 0 0 1px var(--glass-edge);
+  font-size: 0.72em;
+  font-weight: 700;
+  letter-spacing: 0;
+  color: var(--ink);
 }
 .sidebar ul {
   list-style: none;
@@ -483,9 +506,8 @@
   }
   .wordmark {
     margin: 0;
-    padding: 8px 14px;
-    font-size: 19px;
-    border-radius: var(--radius-pill);
+    padding: 6px 8px;
+    font-size: 20px;
   }
   .nav-count {
     margin-left: 4px;
@@ -579,6 +601,10 @@
   place-items: center;
   padding: 24px 16px;
   background: var(--paper);
+}
+.signin-card .wordmark {
+  margin: 0;
+  padding: 0;
 }
 .signin-card {
   max-width: 560px;

@@ -1,6 +1,6 @@
 {
   "manifest_version": 3,
-  "name": "MeetYou",
+  "name": "Zeno",
   "description": "Bot-free meeting recording and notes for Google Meet.",
   "version": "0.1.0",
   "minimum_chrome_version": "120",
@@ -21,7 +21,7 @@
     "type": "module"
   },
   "action": {
-    "default_title": "Open MeetYou"
+    "default_title": "Open Zeno"
   },
   "side_panel": {
     "default_path": "sidepanel/index.html"

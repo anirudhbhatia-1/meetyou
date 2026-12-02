@@ -14,9 +14,9 @@ const swaggerPluginAsync: FastifyPluginAsync<SwaggerPluginOptions> = async (fast
     openapi: {
       openapi: '3.1.0',
       info: {
-        title: 'MeetYou REST API',
+        title: 'Zeno REST API',
         description:
-          'REST API for MeetYou (meetings, notes, transcripts, settings, and sessions). ARCHITECTURE §12.',
+          'REST API for Zeno (meetings, notes, transcripts, settings, and sessions). ARCHITECTURE §12.',
         version: '0.1.0',
       },
       servers: [

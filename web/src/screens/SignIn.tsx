@@ -1,5 +1,7 @@
 import { Banner, Button, Card } from '@meetyou/ui';
 
+import { WordmarkText } from './Wordmark.tsx';
+
 /** Web app sign-in, with the onboarding welcome copy (DESIGN §7.1, FR-ONB-02). */
 export function SignIn({
   onSignIn,
@@ -13,11 +15,13 @@ export function SignIn({
   return (
     <main className="signin">
       <Card className="signin-card">
-        <p className="wordmark">Minutes</p>
+        <p className="wordmark">
+          <WordmarkText />
+        </p>
         <h1 className="display">Nothing joins your call.</h1>
         <p className="signin-body">
-          Minutes listens from inside Chrome. It records two audio lanes — your microphone and the
-          Meet tab — plus the Meet tab&rsquo;s video, and turns them into a transcript and notes.
+          Zeno listens from inside Chrome. It records two audio lanes — your microphone and the Meet
+          tab — plus the Meet tab&rsquo;s video, and turns them into a transcript and notes.
         </p>
         <ul className="signin-rows">
           <li>

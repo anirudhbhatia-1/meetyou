@@ -101,7 +101,7 @@ export function ReadyView() {
     return (
       <section className="state-view state-center">
         <h3 className="state-title">Nothing joins your call.</h3>
-        <SignInCard title="Sign in so your notes and video are saved to your Minutes library." />
+        <SignInCard title="Sign in so your notes and video are saved to your Zeno library." />
       </section>
     );
   }

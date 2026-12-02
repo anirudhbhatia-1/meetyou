@@ -1,14 +1,14 @@
 # Privacy Policy — DRAFT (S0-18)
 
 > **Draft for legal review (S6-05). Not legal advice and not yet in force.** Replace every
-> `[placeholder]`. Product name "Minutes" is a working name (PRD D-09). Keep this text in sync with
+> `[placeholder]`. Product name "Zeno" (PRD D-09). Keep this text in sync with
 > PRD §17 and the in-product privacy screens (DESIGN §15.3).
 
-**Last updated:** [date] · **Applies to:** the Minutes Chrome extension, web app, and related services
+**Last updated:** [date] · **Applies to:** the Zeno Chrome extension, web app, and related services
 provided by **[Company legal name]**, [registered address] ("we", "us").
 
 ## 1. Summary
-- Minutes records meetings **only when you press Start**. No bot joins your calls.
+- Zeno records meetings **only when you press Start**. No bot joins your calls.
 - We record two audio lanes: **your microphone** and **the meeting tab**, and turn them into a
   transcript and notes. Unless you turn it off, we also record **the video of the meeting tab** (what
   is on screen) so you can replay it.
@@ -42,7 +42,7 @@ not sell personal data or use it for advertising.
 ## 4. Other people in your meetings
 Recordings include other participants' voices and names and, when video is on, their faces and
 anything they share on screen. You are responsible for telling them and getting consent where the
-law requires it. Minutes helps by offering a notice in the meeting chat (which says audio and screen
+law requires it. Zeno helps by offering a notice in the meeting chat (which says audio and screen
 are recorded when video is on) and keeping a consent log. If someone objects, "Stop and delete" removes everything from that call.
 
 ## 5. Service providers (sub-processors)
@@ -82,7 +82,7 @@ links for audio and video, and no meeting content in logs. No system is perfectl
 and authorities as required if a breach affects your data.
 
 ## 10. Children
-Minutes is not for people under 18.
+Zeno is not for people under 18.
 
 ## 11. Changes
 We will notify you in the product before material changes take effect.

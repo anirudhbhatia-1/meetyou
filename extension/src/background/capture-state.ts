@@ -363,8 +363,8 @@ export function badgeFor(state: CaptureState): Badge {
   }
 }
 
-/** Product name as the manifest and the Meet prompt show it (DESIGN §8.3 says "Minutes"). */
-const ACTION_NAME = 'MeetYou';
+/** Product name as the manifest and the Meet prompt show it (PRD D-09: Zeno). */
+const ACTION_NAME = 'Zeno';
 
 /** Toolbar tooltip (DESIGN §8.3); the recording time is refreshed while it runs. */
 export function actionTitleFor(state: CaptureState, now: number): string {

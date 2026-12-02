@@ -151,7 +151,7 @@ The price is that we own the join flow and Meet's changes to it.
 ### 3.4 Scope of the signed-in trial (2026-11-27)
 
 Anirudh approved one Hostinger SB-01 trial with a dedicated Google account
-invited as Minutes Notetaker. The organizer invites that identity to a consented
+invited as Zeno Notetaker. The organizer invites that identity to a consented
 test meeting. The operator signs in directly with Google in a private browser
 session. Use standard sandboxed browser settings and stop if Google refuses
 sign-in or admission. The trial must verify the invited identity and admission
@@ -221,11 +221,11 @@ only UI sources). The proposal:
   - **Extension (later, P1):** the Meet prompt (DESIGN §8.2) offers "Send notetaker instead" next
     to Start, for people who would rather not capture in their own browser.
   - **Calendar auto-join:** Phase 2, after Calendar sync (FEATURES). Never on by default.
-- **How the bot appears in the call:** display name **"{First name}'s notetaker (Minutes)"**
+- **How the bot appears in the call:** display name **"{First name}'s notetaker (Zeno)"**
   (final wording in DESIGN.md), camera off with a static avatar if supported, microphone muted.
   It never uses a human-looking name or disguises itself to get past Meet's controls.
 - **Consent text.** The bot's name is the always-on notice. A chat message on join is proposed:
-  *"{First name} invited Minutes to take notes. This call is being recorded and transcribed.
+  *"{First name} invited Zeno to take notes. This call is being recorded and transcribed.
   Remove this notetaker from the People list to stop it."* Whether it posts while
   `MEET_CHAT_NOTICE_ENABLED` is off is **Anirudh's decision** (open question §9.1). The bot
   writes a `consent.notice` event either way, so the consent log works when it comes back.

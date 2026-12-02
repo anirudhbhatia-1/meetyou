@@ -57,10 +57,7 @@ async function main() {
     host: config.host,
   });
 
-  app.log.info(
-    { address, env: config.env, redis: redis !== undefined },
-    'MeetYou API server started',
-  );
+  app.log.info({ address, env: config.env, redis: redis !== undefined }, 'Zeno API server started');
 
   const shutdown = async (signal: string) => {
     app.log.info({ signal }, 'Shutting down API server...');

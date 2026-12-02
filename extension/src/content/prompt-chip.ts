@@ -55,7 +55,7 @@ export function startHint(userAgent: string): { before: string; shortcut: string
   return {
     before: 'Nothing joins the call. To start, press ',
     shortcut: startShortcut(userAgent),
-    after: ' or click the MeetYou (M) icon in Chrome’s toolbar, then Start.',
+    after: ' or click the Zeno (Z) icon in Chrome’s toolbar, then Start.',
   };
 }
 

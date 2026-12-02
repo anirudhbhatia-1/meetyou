@@ -125,7 +125,7 @@ export const MEET_CHAT_NOTICE_ENABLED = false;
 
 /** Default consent notice when video is off and the user has not edited the text (DESIGN §8.5). */
 export const CONSENT_MESSAGE_AUDIO_ONLY =
-  "Hi all — I'm using Minutes to take notes on this call. Batayein agar aap comfortable nahi hain.";
+  "Hi all — I'm using Zeno to take notes on this call. Batayein agar aap comfortable nahi hain.";
 
 /** Defaults from decisions D-01, D-02, PRD FR-CON-01, FR-CAP-11, ADR-0011. */
 export const DEFAULT_USER_SETTINGS: Omit<UserSettings, 'consentAcknowledgedAt'> = {
@@ -137,7 +137,7 @@ export const DEFAULT_USER_SETTINGS: Omit<UserSettings, 'consentAcknowledgedAt'> 
   videoQuality: 'standard',
   consentMode: 'one_click',
   consentMessage:
-    "Hi all — I'm using Minutes to record this call (audio and screen) and take notes. Batayein agar aap comfortable nahi hain.",
+    "Hi all — I'm using Zeno to record this call (audio and screen) and take notes. Batayein agar aap comfortable nahi hain.",
   followMeetMute: true,
   offerPrompt: true,
   defaultTemplate: 'general',

@@ -4,6 +4,7 @@ import { useState, type MouseEvent, type ReactNode } from 'react';
 import { TEMPLATE_LABEL } from '../lib/format.ts';
 import { href, type Route } from '../lib/router.ts';
 import { GoogleMark } from './SignIn.tsx';
+import { WordmarkText } from './Wordmark.tsx';
 import './landing.css';
 
 /**
@@ -65,7 +66,7 @@ export const LANDING_FEATURES: readonly {
   {
     art: 'library',
     title: 'A library that tidies itself',
-    body: 'Search titles, notes and transcripts. Minutes suggests a folder for each new meeting, and with Google Calendar connected shows what’s up next.',
+    body: 'Search titles, notes and transcripts. Zeno suggests a folder for each new meeting, and with Google Calendar connected shows what’s up next.',
     link: { label: 'Connect your calendar', to: { screen: 'settings' } },
   },
 ];
@@ -133,7 +134,7 @@ function GoLink({ auth, to, children }: { auth: LandingProps; to: Route; childre
   );
 }
 
-/** The product landing page: what Minutes does, linked to the screens that do it. */
+/** The product landing page: what Zeno does, linked to the screens that do it. */
 export function Landing(props: LandingProps) {
   const [capture, setCapture] = useState<'extension' | 'notetaker'>('extension');
 
@@ -157,7 +158,7 @@ export function Landing(props: LandingProps) {
       <header className="lp-nav">
         <nav className="lp-wrap lp-nav-in" aria-label="Main">
           <a className="lp-mark" href={href({ screen: props.signedIn ? 'home' : 'welcome' })}>
-            Minutes
+            <WordmarkText />
           </a>
           <ul className="lp-nav-links">
             {[
@@ -200,9 +201,8 @@ export function Landing(props: LandingProps) {
               Meeting notes that understand <em>Hinglish</em>.
             </h1>
             <p className="lp-lede">
-              Minutes records your Google Meet calls from inside Chrome, transcribes both sides
-              live, and turns your own notes into a summary where every line points back to what was
-              said.
+              Zeno records your Google Meet calls from inside Chrome, transcribes both sides live,
+              and turns your own notes into a summary where every line points back to what was said.
             </p>
             {!props.signedIn && props.failed && (
               <Banner tone="error">Sign-in didn&rsquo;t finish. Try again.</Banner>
@@ -241,7 +241,7 @@ export function Landing(props: LandingProps) {
           <div className="lp-wrap lp-stack">
             <SectionHead
               kicker="How it works"
-              title="You take the notes that matter. Minutes fills in the rest."
+              title="You take the notes that matter. Zeno fills in the rest."
             />
             <div className="lp-cards">
               <article className="lp-card">
@@ -319,7 +319,7 @@ export function Landing(props: LandingProps) {
                 title="Switching languages mid-sentence is how we talk. Your notes keep up."
               />
               <p className="lp-body">
-                Minutes is tuned for English, Hindi and Hinglish in the same breath. Hindi shows in
+                Zeno is tuned for English, Hindi and Hinglish in the same breath. Hindi shows in
                 Roman script so everyone can read it, and the original transcription is always kept
                 alongside.
               </p>
@@ -377,7 +377,7 @@ export function Landing(props: LandingProps) {
               center
             />
             <Segmented
-              label="How Minutes joins"
+              label="How Zeno joins"
               options={[
                 { value: 'extension', label: 'Use the extension' },
                 { value: 'notetaker', label: 'Send notetaker' },
@@ -416,7 +416,7 @@ export function Landing(props: LandingProps) {
                     <span className="lp-soon">Coming soon</span>
                     <h3>A named guest that takes notes for you</h3>
                     <p className="lp-body">
-                      Can&rsquo;t install an extension? Send the Minutes notetaker. It joins as an
+                      Can&rsquo;t install an extension? Send the Zeno notetaker. It joins as an
                       honest, clearly named guest and records the meeting&rsquo;s audio.
                     </p>
                   </div>
@@ -509,7 +509,9 @@ export function Landing(props: LandingProps) {
       </main>
 
       <footer className="lp-wrap lp-foot">
-        <span className="lp-mark lp-mark-sm">Minutes</span>
+        <span className="lp-mark lp-mark-sm">
+          <WordmarkText />
+        </span>
         <span className="meta">© 2026</span>
       </footer>
     </div>
@@ -538,7 +540,7 @@ function HeroMock() {
   return (
     <figure className="lp-wrap lp-mock">
       <figcaption className="visually-hidden">
-        An example meeting: your notes, the summary Minutes wrote, and the transcript.
+        An example meeting: your notes, the summary Zeno wrote, and the transcript.
       </figcaption>
       <div className="lp-mock-head">
         <span className="lp-mock-title">Q4 launch sync</span>

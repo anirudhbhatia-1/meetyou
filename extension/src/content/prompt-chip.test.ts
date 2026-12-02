@@ -328,7 +328,7 @@ describe('start hint (DESIGN §8.2)', () => {
   it('tells people to use the shortcut or the toolbar icon', () => {
     const hint = startHint('Windows');
     expect(`${hint.before}${hint.shortcut}${hint.after}`).toBe(
-      'Nothing joins the call. To start, press Alt+Shift+R or click the MeetYou (M) icon in Chrome’s toolbar, then Start.',
+      'Nothing joins the call. To start, press Alt+Shift+R or click the Zeno (Z) icon in Chrome’s toolbar, then Start.',
     );
   });
 });

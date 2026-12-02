@@ -8,17 +8,17 @@
 
 ## Help page: "Recording other people"
 
-**Why this matters.** When you press Start, Minutes records your microphone and the meeting tab's
+**Why this matters.** When you press Start, Zeno records your microphone and the meeting tab's
 audio — which includes other people's voices — and, unless you turn video off, the meeting tab's
 video: participants' cameras and anything anyone shares on screen. Laws about recording conversations differ by country and
 state. Some places allow recording when **one** participant (you) agrees; others require
 **everyone** to agree. Workplaces and clients may have their own rules.
 
-**What Minutes does to help**
-1. **Nothing records until you press Start.** Minutes never joins or records a call on its own.
-2. **A notice in Meet chat.** When you start, Minutes offers to post a short message so everyone
+**What Zeno does to help**
+1. **Nothing records until you press Start.** Zeno never joins or records a call on its own.
+2. **A notice in Meet chat.** When you start, Zeno offers to post a short message so everyone
    knows that **audio and screen** are being recorded. You can edit it. Default:
-   > Hi all — I'm using Minutes to record this call (audio and screen) and take notes. Batayein agar
+   > Hi all — I'm using Zeno to record this call (audio and screen) and take notes. Batayein agar
    > aap comfortable nahi hain.
 
    If you turn video off for a meeting, the default says audio only.
@@ -27,7 +27,7 @@ state. Some places allow recording when **one** participant (you) agrees; others
    that call, including video.
 5. **Video is optional.** You can turn off video for one meeting before you start, or for all
    meetings in Settings. Audio and video follow the same retention setting (7 days by default).
-   Video is only used for replay: it is not sent to transcription or AI providers, and Minutes does
+   Video is only used for replay: it is not sent to transcription or AI providers, and Zeno does
    not recognise faces or infer emotions.
 
 **What you should do**
@@ -38,5 +38,5 @@ state. Some places allow recording when **one** participant (you) agrees; others
 - For calls with people in other countries or regulated industries, assume everyone must consent.
 - Don't record calls you're not allowed to record (for example, under a confidentiality agreement).
 
-**Turning the notice off.** You can turn off the chat notice in Settings, but Minutes will ask you to
+**Turning the notice off.** You can turn off the chat notice in Settings, but Zeno will ask you to
 confirm, and you remain responsible for telling people.

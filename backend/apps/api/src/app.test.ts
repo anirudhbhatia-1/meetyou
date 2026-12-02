@@ -39,7 +39,7 @@ describe('API Service Scaffold (S2-08)', () => {
     expect(specRes.statusCode).toBe(200);
     const spec = JSON.parse(specRes.body);
     expect(spec.openapi).toMatch(/^3\.1/);
-    expect(spec.info.title).toBe('MeetYou REST API');
+    expect(spec.info.title).toBe('Zeno REST API');
     expect(spec.components?.securitySchemes?.bearerAuth).toBeDefined();
 
     const docsRes = await app.inject({ method: 'GET', url: '/docs' });

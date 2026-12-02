@@ -21,8 +21,8 @@ const text = (name: string, value: string): ZipEntry => ({ name, data: encoder.e
 const json = (name: string, value: unknown): ZipEntry =>
   text(name, `${JSON.stringify(value, null, 2)}\n`);
 
-const README = `Your Minutes data
-=================
+const README = `Your Zeno data
+==============
 
 account.json            Your settings, vocabulary and folders.
 calendar.json           If you connected Google Calendar: the account, the events we keep and

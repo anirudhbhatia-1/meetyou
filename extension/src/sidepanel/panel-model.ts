@@ -117,13 +117,13 @@ export const ERROR_TEXT: Record<CaptureError, string> = {
   no_meeting: 'Join the Meet call first, then start taking notes.',
   no_active_tab: 'We could not find the Meet tab. Click the Meet tab and try again.',
   capture_not_allowed:
-    'Chrome only lets us record a tab after you click our icon. Click the MeetYou (M) icon in Chrome’s toolbar while on this Meet tab — the recording then starts. If you don’t see it, pin it from the puzzle-piece menu.',
+    'Chrome only lets us record a tab after you click our icon. Click the Zeno (Z) icon in Chrome’s toolbar while on this Meet tab — the recording then starts. If you don’t see it, pin it from the puzzle-piece menu.',
   tab_capture_failed: "We couldn't record the Meet tab's sound.",
   audio_context_failed: 'Something went wrong and recording stopped.',
   offscreen_failed: 'Something went wrong and recording stopped.',
   capture_lost: 'Something went wrong and recording stopped. Your audio so far is safe.',
   signed_out: 'Sign in again to keep your notes.',
-  server_unreachable: "We couldn't reach Minutes. Check your connection and try again.",
+  server_unreachable: "We couldn't reach Zeno. Check your connection and try again.",
 };
 
 /** Upload progress for "Uploading video — N%" (§8.7); null when nothing is waiting. */

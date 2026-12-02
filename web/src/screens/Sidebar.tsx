@@ -1,5 +1,6 @@
 import { Icon, type IconName } from '@meetyou/ui';
 import { href, type Route } from '../lib/router.ts';
+import { WordmarkText } from './Wordmark.tsx';
 
 const ITEMS: { screen: Route['screen']; label: string; icon: IconName; to: Route }[] = [
   { screen: 'home', label: 'Home', icon: 'house', to: { screen: 'home' } },
@@ -14,7 +15,7 @@ export function Sidebar({ route, openActions }: { route: Route; openActions: num
   return (
     <nav className="sidebar" aria-label="Main">
       <a className="wordmark" href={href({ screen: 'home' })}>
-        Minutes
+        <WordmarkText />
       </a>
       <ul>
         {ITEMS.map((item) => (

@@ -248,7 +248,7 @@ export function createMockApi(options: { latencyMs?: number } = {}): LibraryApi 
           mode: 'one_click' as const,
           outcome: 'posted' as const,
           noticeText:
-            "Hi all — I'm using Minutes to record this call (audio and screen) and take notes. Batayein agar aap comfortable nahi hain.",
+            "Hi all — I'm using Zeno to record this call (audio and screen) and take notes. Batayein agar aap comfortable nahi hain.",
           sentAt: meetings.find((m) => m.id === meetingId)?.startedAt ?? null,
           createdAt:
             meetings.find((m) => m.id === meetingId)?.startedAt ?? new Date().toISOString(),

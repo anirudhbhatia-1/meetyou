@@ -14,7 +14,7 @@
 >    web app — PRD §12.4, ARCHITECTURE §4, ADR-0002). Do not ship prototype markup or `support.js`.
 > 2. Requirement IDs (`FR-…`, `UI-…`, `NFR-…`) refer to the PRD; feature IDs (`C4`, `F2`…) to
 >    FEATURES.md; `§` numbers without a file name refer to this document.
-> 3. "Minutes" is a **working name** (PRD D-09). Keep the product name in one constant.
+> 3. The product name is **Zeno** (PRD D-09, Anirudh, 2026-12-02). Keep it in one constant.
 > 4. Demo content in the prototype (Rahul, Neha, Sameer, "Q4 launch sync", "Vaibhav Sir") is sample
 >    data. Real screens show real data; the greeting uses the signed-in user's first name.
 > 5. Where this document differs from the handoff spec or prototype, **this document wins**. All
@@ -149,7 +149,8 @@ Each journey follows PRD §8 and lists the screens involved.
 > **Brand colour is the Moonrise gradient `#dae2f8` → `#d6a4a4` (Anirudh, 2026-11-09; replaces
 > orange from 2026-11-06).** Both ends are too light for text, so: the page backdrop is Moonrise
 > softened 50% toward white (`backdrop-from` `#ecf0fc` → `backdrop-to` `#ead2d2`); the one
-> signature element is the full-strength band (`--moonrise`) behind the wordmark; the accent
+> signature element is the full-strength Moonrise (`--moonrise`) on the wordmark's initial tile
+> (since 2026-12-02; before that a band behind the whole wordmark); the accent
 > (`olive*` tokens, names kept) is a deep rose of the same family: `olive` `#8c4a5c` (white text
 > 6.5:1), `olive-ink` `#6b3446`, `olive-line` `#a86b7c`, `olive-tint` `#f3e4ea`, `olive-wash`
 > `#f5eff6`, `match-hl` `#efd3da`; neutrals lean cool (`paper` `#f5f4fa`, `ink` `#14141c`,
@@ -206,7 +207,7 @@ pill (§19, item 3).
 | Note heading H3 | Newsreader | 25 | 400 | normal |
 | Card title | Newsreader | 21–24 | 400 | normal |
 | Citation quote | Newsreader | 19 / 1.4 | 400 | normal |
-| Wordmark | Newsreader | 23 | 400 | −0.01em |
+| Wordmark | DM Sans (since 2026-12-02, Anirudh: "blend in with the UI, better font") | 22 (20 tablet, 18 landing footer) / 1 | 600 | −0.035em; on the glass with no band, after a 1.3em Moonrise tile holding the initial (700) |
 | Body | DM Sans | 15 / 1.55–1.6 | 400 | 0.01em |
 | Summary overview | DM Sans | 16 / 1.6 | 400 | 0.01em |
 | Live transcript (panel) | DM Sans | 14 / 1.5 | 400 | 0.01em |
@@ -295,7 +296,7 @@ bg, progress dots (4) at top. Target: under 60 seconds (FEATURES A3).
 
 ### 7.1 Welcome (A1)
 - H1 "Nothing joins your call."
-- Body: "Minutes listens from inside Chrome. It records two audio lanes — your microphone and the
+- Body: "Zeno listens from inside Chrome. It records two audio lanes — your microphone and the
   Meet tab — plus the Meet tab's video, and turns them into a transcript and notes."
 - Four rows (icon + title + line): *Me — your microphone* · *Them — the Meet tab* ·
   *Screen — what the Meet tab shows; you can turn it off* · *Never used for training*.
@@ -350,7 +351,7 @@ the service worker (persisted in `chrome.storage.session`) and every surface sub
   width `min(300px, calc(100% − 36px))`, glass, radius 18, padding 16, gap 12. Must not overlap
   Meet's own controls or participant panel; if Meet's right-hand panel is open, shift left of it.
 - Brand tile 26 px + "Take notes for this call?" (14/600).
-- Body: "Nothing joins the call. To start, press {shortcut} or click the MeetYou (M) icon in
+- Body: "Nothing joins the call. To start, press {shortcut} or click the Zeno (Z) icon in
   Chrome's toolbar, then Start." (13, `#3a3b35`); {shortcut} is a small key cap, **Ctrl+Shift+R**
   on a Mac (Control) and **Alt+Shift+R** elsewhere. Chrome lets an extension record a tab only after
   its toolbar icon or shortcut, never after a click in the page (ARCHITECTURE §26.2 Q1, 2026-11-06),
@@ -365,7 +366,7 @@ the service worker (persisted in `chrome.storage.session`) and every surface sub
 - Keyboard: focusable, `Esc` = Not now. Announced via `aria-live="polite"` once.
 
 ### 8.3 Toolbar badge
-Idle: no badge. Recording: ember dot badge, tooltip "Minutes — taking notes {mm:ss}" ("Minutes —
+Idle: no badge. Recording: ember dot badge, tooltip "Zeno — taking notes {mm:ss}" ("Zeno —
 recording audio and screen {mm:ss}" when video is on). Paused: grey
 "II". Reconnecting: amber "!". Error: red "!". Click opens the side panel on the Meet tab.
 
@@ -411,11 +412,11 @@ records. Values start from Settings (§15.1) and apply to **this meeting only**.
 **Consent step (C3, FR-CON-01..02):** H3 "Let everyone know?" · "We'll post this in Meet chat. You can
 edit it first." · textarea (min-height 110, radius 12, `paper-2`, `control-line` border), prefilled
 with the default (`DEFAULT_USER_SETTINGS.consentMessage` in `shared/contracts`):
-> Hi all — I'm using Minutes to record this call (audio and screen) and take notes. Batayein agar aap
+> Hi all — I'm using Zeno to record this call (audio and screen) and take notes. Batayein agar aap
 > comfortable nahi hain.
 
 When video is off for this meeting and the message is the unedited default, the textarea shows the
-audio-only variant: "Hi all — I'm using Minutes to record this call (audio) and take notes. Batayein
+audio-only variant: "Hi all — I'm using Zeno to record this call (audio) and take notes. Batayein
 agar aap comfortable nahi hain." (§19, item 20). Toggling **Record video** in this step swaps the
 variant while the text is unedited.
 
@@ -1069,13 +1070,13 @@ Sentence case everywhere. All strings in an i18n resource file from day one; Hin
 
 | Context | Strings |
 |---|---|
-| Meet prompt | "Take notes for this call?" · "Nothing joins the call. To start, press {shortcut} or click the MeetYou (M) icon in Chrome's toolbar, then Start." · Not now |
+| Meet prompt | "Take notes for this call?" · "Nothing joins the call. To start, press {shortcut} or click the Zeno (Z) icon in Chrome's toolbar, then Start." · Not now |
 | Ask tab | "Ask about this recording. Answers come only from what was said in it. Only you can see your questions." · "Ask a question about this meeting" · Ask · "Reading the recording…" · "I can only answer questions about this recording." · "This recording doesn't say." · "{used} of 30 questions this hour" · "You've reached the question limit. Try again in an hour." · "Answers aren't available right now. Try again later." · "This recording has no transcript yet." · "Couldn't answer that. Try again." · "For example: What did we decide about pricing?" · "From the meeting details" |
 | Meet prompt reminder | "Audio and the Meet tab's video will be recorded." · "Audio will be recorded." |
 | Panel ready | "Ready when you are" · "Your mic and the Meet tab are recorded as two separate lanes, so you're always labelled correctly." · Start taking notes |
 | Recording options | Record video · "Records what the Meet tab shows — the video grid and anything people present." · Video quality · Standard · Data saver · "Data saver uses less upload — good for slow or mobile connections." · What to record · Meet tab · Whole screen (P1) · "Video is off because recordings are deleted as soon as your notes are ready. Video is only kept for replay." · Change in Settings |
 | Consent | "Let everyone know?" · "We'll post this in Meet chat. You can edit it first." · Post and start · Skip · "You're responsible for getting consent where the law requires it." |
-| Consent default | "Hi all — I'm using Minutes to record this call (audio and screen) and take notes. Batayein agar aap comfortable nahi hain." · video off: "Hi all — I'm using Minutes to record this call (audio) and take notes. Batayein agar aap comfortable nahi hain." |
+| Consent default | "Hi all — I'm using Zeno to record this call (audio and screen) and take notes. Batayein agar aap comfortable nahi hain." · video off: "Hi all — I'm using Zeno to record this call (audio) and take notes. Batayein agar aap comfortable nahi hain." |
 | Recording | "Taking notes" · "Paused — nothing is being recorded" · "Listening… the transcript appears as people speak." · "Type a note and press Enter" · "Couldn't pause. Try again." · "Couldn't resume. Try again." |
 | Video | "Recording screen" · "Recording your whole screen" · "Video off" · "Data saver (slow connection)" · "Uploading video — {N}%" · "You can close this panel. Keep Chrome open until it finishes." · "Preparing video…" · "Video is still uploading from the computer that recorded it" · "Video couldn't be saved. Audio and notes are fine." · "Screen recording stopped. Audio is still being recorded." |
 | Processing / ready | "Writing your notes…" · "Finishing the transcript" · "Finding decisions and to-dos" · "Linking every point to what was said" · "Your notes are ready" · Open notes |

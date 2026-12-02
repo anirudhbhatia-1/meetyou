@@ -162,10 +162,10 @@ export class RecordingPill {
     const pill = this.doc.createElement('div');
     pill.className = 'pill';
     pill.setAttribute('role', 'group');
-    pill.setAttribute('aria-label', 'Minutes recording');
+    pill.setAttribute('aria-label', 'Zeno recording');
     pill.innerHTML = `
       <button type="button" class="expand"><span class="dot"></span></button>
-      <button type="button" class="main" aria-label="Open Minutes side panel">
+      <button type="button" class="main" aria-label="Open Zeno side panel">
         <span class="dot"></span>
         <span class="label"></span>
         <span class="timer"></span>

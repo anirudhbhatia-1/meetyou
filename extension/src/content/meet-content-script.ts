@@ -81,7 +81,7 @@ function notifyExtension(message: unknown): void {
 
 const promptChip = new PromptChip(document, {
   onDismiss: () => {
-    console.log('[MeetYou] Prompt chip: dismissed by user');
+    console.log('[Zeno] Prompt chip: dismissed by user');
   },
   rightInset: () => rightPanelInset(document),
 });
@@ -188,14 +188,14 @@ function updateSignalObservers(state: string): void {
   if (state === 'in_call') {
     if (stopMuteObserving === null) {
       stopMuteObserving = observeMuteState(document, (event) => {
-        console.log(`[MeetYou] Mic mute changed: muted=${event.muted}`);
+        console.log(`[Zeno] Mic mute changed: muted=${event.muted}`);
         notifyExtension({ type: 'meet.mute-changed', muted: event.muted, at: event.at });
       });
     }
     if (stopSpeakerObserving === null) {
       stopSpeakerObserving = observeActiveSpeakers(document, (event) => {
         // AGENTS §7: no names in logs; Meet's own participant IDs are not logged either.
-        console.log(`[MeetYou] Active speaker changed (self=${event.speaker.isSelf})`);
+        console.log(`[Zeno] Active speaker changed (self=${event.speaker.isSelf})`);
         notifyExtension({
           type: 'meet.speaker-active',
           participantId: event.speaker.participantId,
@@ -227,13 +227,13 @@ function broadcastState(
   }
   // AGENTS §7: Never log participant names or meeting titles. Log IDs and counts only.
   console.log(
-    `[MeetYou] Call state: ${snapshot.state} | Participants: ${metadata.participants.length} | Health: ${healthReport.overallStatus}`,
+    `[Zeno] Call state: ${snapshot.state} | Participants: ${metadata.participants.length} | Health: ${healthReport.overallStatus}`,
   );
 
   if (healthReport.overallStatus === 'degraded') {
-    console.warn('[MeetYou] Selector health is DEGRADED (fallback matched):', healthReport);
+    console.warn('[Zeno] Selector health is DEGRADED (fallback matched):', healthReport);
   } else if (healthReport.overallStatus === 'broken' && snapshot.state === 'in_call') {
-    console.error('[MeetYou] Selector health is BROKEN:', healthReport);
+    console.error('[Zeno] Selector health is BROKEN:', healthReport);
   }
 
   // Update prompt chip visibility based on call state (DESIGN §8.2)

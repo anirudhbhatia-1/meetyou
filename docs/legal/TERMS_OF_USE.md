@@ -6,7 +6,7 @@
 **Provider:** [Company legal name], [address] · **Last updated:** [date]
 
 ## 1. The service
-Minutes records meetings you choose to record — audio and, unless you turn it off, the video of the
+Zeno records meetings you choose to record — audio and, unless you turn it off, the video of the
 meeting tab (what is on screen) — transcribes the audio, and produces notes. It is provided
 "as is" during alpha and beta; features may change.
 
@@ -22,7 +22,7 @@ You must be 18 or older. Keep your account secure; you are responsible for activ
 - Stop and delete a recording if a participant objects.
 - If you choose to record your whole screen, you are responsible for what it shows, including other
   apps, notifications, and other people's information.
-- Do not use Minutes to record people secretly, to harass anyone, or to break any law.
+- Do not use Zeno to record people secretly, to harass anyone, or to break any law.
 
 ## 4. Your content
 You own your recordings (audio and video), transcripts, and notes. You give us permission to process

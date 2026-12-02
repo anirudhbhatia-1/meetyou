@@ -340,7 +340,7 @@ was said.
 | ID | Requirement | Priority | Acceptance criteria |
 |---|---|---|---|
 | FR-CON-01 | When recording starts, offer to post a consent notice in Meet chat. | P0 | Modes: *one-click send* (default), *automatic*, *off* (off requires an extra confirmation). |
-| FR-CON-02 | Notice text is editable, with a sensible default in English and Hinglish. When video is on, the default says audio **and screen** are recorded. | P1 | Default e.g. "Hi all — I'm using Minutes to record this call (audio and screen) and take notes." |
+| FR-CON-02 | Notice text is editable, with a sensible default in English and Hinglish. When video is on, the default says audio **and screen** are recorded. | P1 | Default e.g. "Hi all — I'm using Zeno to record this call (audio and screen) and take notes." |
 | FR-CON-03 | Write a consent log entry per session: time, mode, whether notice was sent, text sent. | P0 | Visible to the user on the meeting page; exportable. |
 | FR-CON-04 | Provide a quick "Stop and delete this recording" action for when a participant objects. | P0 | Stops capture and deletes all session data (audio, transcript, notes) after confirmation. |
 
@@ -935,7 +935,7 @@ Phase 2 planning starts after M3 data is available.
 | D-06 | Stream raw PCM or compressed audio to the relay | **Decided 2026-10-29:** Opus 24 kbps ([ADR-0003](adr/0003-audio-transport-format.md)) | Team | ✅ Closed |
 | D-07 | Library surface | **Decided 2026-11-05 (Anirudh): web app from alpha**, like Fireflies — sign in and see your meetings from any device; hosting in ADR-0006 | Team | ✅ Closed |
 | D-08 | Backend stack and hosting region | **Option B selected 2026-10-28** ([ADR-0002](adr/0002-backend-stack-and-hosting.md)): TypeScript/Node on Google Cloud Mumbai (Cloud Run, Cloud SQL, Cloud Storage); **Accepted 2026-11-01**, live checks in S1-11 | Team | ✅ Closed |
-| D-09 | Product name and branding | — | Team | M3 |
+| D-09 | Product name and branding | **Decided 2026-12-02 (Anirudh): Zeno** | Team | ✅ Closed |
 | D-10 | Whether `me` lane should follow Meet mute by default | **Decided 2026-11-07 (Anirudh): On** (setting can turn it off) | Team | ✅ Closed |
 | D-11 | Hinglish aliases for note markers | e.g. `faisla:` (decision), `kaam:` (action), `sawaal:` (question), `zaroori:` (important) / English markers only | Team | M2 |
 | D-12 | Record video in Phase 1 | **Decided 2026-11-01** ([ADR-0011](adr/0011-video-screen-recording.md)): Meet tab video with audio, default on, same retention | Team | ✅ Closed |

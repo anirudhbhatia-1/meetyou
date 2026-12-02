@@ -115,9 +115,7 @@ export function App() {
   if (boot.state === 'unavailable') {
     return (
       <main className="signin">
-        <Banner tone="error">
-          Couldn&rsquo;t reach Minutes. Check your connection and reload.
-        </Banner>
+        <Banner tone="error">Couldn&rsquo;t reach Zeno. Check your connection and reload.</Banner>
         <Button variant="primary" onClick={() => window.location.reload()}>
           Reload
         </Button>

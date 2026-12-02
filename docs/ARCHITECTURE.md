@@ -634,7 +634,7 @@ its result.
 ### 13.1 Tokens
 | Token | Issued by | Lifetime | Stored | Used for |
 |---|---|---|---|---|
-| Google ID token | Google | Minutes | Not stored | One-time exchange at sign-in |
+| Google ID token | Google | Zeno | Not stored | One-time exchange at sign-in |
 | Access token | Our API | ~15 min | Memory / `chrome.storage.session` | REST calls |
 | Refresh token | Our API | Rotating, revocable | `chrome.storage.local` | Getting new access tokens |
 | Stream token | Our API | Session-scoped, short | Memory (offscreen doc) | One WebSocket session only |

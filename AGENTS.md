@@ -354,6 +354,11 @@ Work like a careful senior engineer pairing with the developer.
 
 - **2026-11-27 — Signed-in SB-01 trial (Anirudh):** the Phase 1 signed-in bot exclusion has one exception for a consented Hostinger trial using a dedicated, explicitly invited Google account. [ADR-0010 §3.4](docs/adr/0010-meeting-bot.md#34-scope-of-the-signed-in-trial-2026-11-27)
 
+- **2026-12-02 — Product name Zeno (Anirudh, D-09):** every user-facing name is **Zeno** (it
+  replaces the working name "Minutes" on the web and "MeetYou" in the extension); the notetaker
+  joins as "Zeno Notetaker". Code names stay: `@meetyou/*` packages, the repo, cloud resource
+  names and the `X-Minutes-Client` header.
+
 ### Open (do not assume an answer)
 - LLM for summaries (D-04): [ADR-0007](docs/adr/0007-llm-provider-and-prompt-versions.md)
   **Proposed** 2026-11-09 — Gemini 3.6 Flash on the Gemini API (evaluation baseline in

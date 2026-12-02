@@ -62,8 +62,8 @@ function Welcome({ onNext }: { onNext: () => void }) {
     <>
       <h1 className="ob-title">Nothing joins your call.</h1>
       <p className="ob-lede">
-        Minutes listens from inside Chrome. It records two audio lanes — your microphone and the
-        Meet tab — plus the Meet tab&rsquo;s video, and turns them into a transcript and notes.
+        Zeno listens from inside Chrome. It records two audio lanes — your microphone and the Meet
+        tab — plus the Meet tab&rsquo;s video, and turns them into a transcript and notes.
       </p>
       <ul className="ob-rows">
         <Row icon={<Icon name="mic" />} title="Me" line="Your microphone" />
@@ -280,7 +280,7 @@ function Consent({ onNext }: { onNext: () => void }) {
           I&rsquo;ll tell people when I&rsquo;m taking notes, and get consent where required.{' '}
           <span className="meta">
             {MEET_CHAT_NOTICE_ENABLED
-              ? 'Minutes can post a note in Meet chat for you; some places need everyone’s agreement before recording.'
+              ? 'Zeno can post a note in Meet chat for you; some places need everyone’s agreement before recording.'
               : 'Say it out loud at the start of the call; some places need everyone’s agreement before recording.'}
           </span>
         </span>
@@ -325,8 +325,8 @@ function Done() {
         </li>
         <li>
           {/* The Meet prompt has no Start button (Chrome needs the icon or shortcut, §8.2). */}
-          <span className="ob-step-n">2</span> Click the MeetYou icon in Chrome&rsquo;s toolbar,
-          then Start
+          <span className="ob-step-n">2</span> Click the Zeno icon in Chrome&rsquo;s toolbar, then
+          Start
         </li>
         <li>
           <span className="ob-step-n">3</span> Read your notes

@@ -19,7 +19,7 @@ describe('Hostinger bot spike', () => {
     vi.stubGlobal('document', { body: { innerText }, querySelectorAll: () => [] });
     try {
       const evaluate: Page['evaluate'] = async (fn, arg) => fn(arg);
-      const view = await observeCall({ evaluate }, 'prejoin', 'Minutes Notetaker');
+      const view = await observeCall({ evaluate }, 'prejoin', 'Zeno Notetaker');
       expect(view.interruption).toBe(expected);
     } finally {
       vi.unstubAllGlobals();
@@ -101,8 +101,8 @@ describe('Hostinger bot spike', () => {
           },
         };
       }
-      await joinMeeting(page, link, 'Minutes Notetaker', AbortSignal.timeout(2_000));
-      expect(typed).toBe('Minutes Notetaker');
+      await joinMeeting(page, link, 'Zeno Notetaker', AbortSignal.timeout(2_000));
+      expect(typed).toBe('Zeno Notetaker');
       expect(asked).toBe(1);
     },
   );
@@ -136,7 +136,7 @@ describe('Hostinger bot spike', () => {
       })),
     };
     await expect(
-      joinMeeting(page, link, 'Minutes Notetaker', AbortSignal.timeout(2_000)),
+      joinMeeting(page, link, 'Zeno Notetaker', AbortSignal.timeout(2_000)),
     ).rejects.toThrow('guest_restricted');
     expect(click).not.toHaveBeenCalled();
   });
@@ -304,7 +304,7 @@ describe('Hostinger bot spike', () => {
     };
 
     expect(meetJoinUrl(link)).toBe(`${link}?hl=en`);
-    await joinMeeting(page, link, 'Minutes Notetaker', AbortSignal.timeout(2_000));
+    await joinMeeting(page, link, 'Zeno Notetaker', AbortSignal.timeout(2_000));
     expect(visited).toEqual([`${link}?hl=en`]);
     expect(dismissedDevices).toBe(true);
     expect(asked).toBe(1);

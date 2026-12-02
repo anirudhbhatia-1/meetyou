@@ -152,7 +152,7 @@ function MicPicker() {
           toast({
             message:
               reply?.error === 'NotAllowedError'
-                ? 'Chrome blocked the microphone. Allow it for MeetYou in Chrome’s settings.'
+                ? 'Chrome blocked the microphone. Allow it for Zeno in Chrome’s settings.'
                 : 'Couldn’t use that microphone. Try another one.',
           });
       })

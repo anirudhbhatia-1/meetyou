@@ -11,7 +11,7 @@ import {
   type Page,
 } from './meet.ts';
 
-export const GUEST_NAME = 'Minutes Notetaker (audio recording)';
+export const GUEST_NAME = 'Zeno Notetaker (audio recording)';
 
 export async function runGuest({
   page,

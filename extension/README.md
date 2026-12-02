@@ -1,4 +1,4 @@
-# MeetYou Chrome extension
+# Zeno Chrome extension
 
 Stage 1 MV3 extension for Google Meet: two-lane audio capture (S1-02), 16 kHz PCM16 framing in an
 AudioWorklet (S1-03), IndexedDB write-first buffer and stream client (S1-04), recording state

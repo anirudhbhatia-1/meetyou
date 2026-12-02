@@ -6,7 +6,7 @@ pointer to where the full detail lives — the linked document stays the source 
 
 | Field | Value |
 |---|---|
-| Last updated | 2026-12-02 (Anirudh, Claude Code, product landing page; Stage 5 hardening S5-H1..H5, C1/C2, X2) |
+| Last updated | 2026-12-02 (Anirudh, Claude Code, product renamed Zeno; product landing page; Stage 5 hardening S5-H1..H5, C1/C2, X2) |
 | Updated by | Anirudh (Codex) |
 | Repository | [anirudhbhatia-1/meetyou](https://github.com/anirudhbhatia-1/meetyou) — branches `main`, `anirudh`, `Gauravbro` |
 | Current stage | **Stage 4** complete in code; 2026-11-09 audit fixes landed; Stage-5 hardening planned (AUDIT §4); real Chrome/Meet checks pending (§7) |
@@ -144,7 +144,7 @@ All dated 2026-10-28 unless noted.
 | D-04 | LLM for summaries | Build on **Gemini Flash** first (2026-11-07); S3-05 evaluation → ADR-0007 | Anirudh |
 | D-05 | ✅ Closed 2026-11-07: **One click** (code and DB defaults already `one_click`) | — | — |
 | D-06 | ✅ Closed 2026-10-29: Opus 24 kbps ([ADR-0003](docs/adr/0003-audio-transport-format.md), accepted) | Re-check with chosen provider in S1-11 | Anirudh |
-| D-09 | Product name | "Minutes" is a working name | Both |
+| D-09 | ✅ Closed 2026-12-02: **Zeno** (was the working name "Minutes" on the web and "MeetYou" in the extension) | — | — |
 | D-10 | ✅ Closed 2026-11-07: **On** (`followMeetMute: true` already the default) | — | — |
 | D-11 | Hinglish note markers (`faisla:`, `kaam:`, `sawaal:`, `zaroori:`) | Decide by M2 | Both |
 | ADR-0002 / 0003 / 0004 / 0005 / 0011 | Accepted; run their verification items in Stage 1 (S1-11, S1-13) | Accepted | Anirudh |
@@ -208,6 +208,26 @@ Gaurav's S3-07..S3-11 — Gaurav should not start them).** **Stage 4 is complete
 ## 9. Session log
 
 Newest first. One entry per working session (either person).
+
+### 2026-12-02 — Anirudh (Claude Code) — Product renamed Zeno (D-09 closed)
+
+Anirudh: "instead of Minutes make the name Zeno everywhere". Every user-facing name is now
+**Zeno**: the web app (title, sidebar wordmark, sign-in, landing page, error copy), the extension
+(manifest name and toolbar title, so Chrome's letter icon becomes "Z"; side panel, onboarding,
+Meet prompt, recording pill, panel errors), the consent message defaults in `shared/contracts`,
+the export README, the API's OpenAPI title, and the notetaker guest name (`Zeno Notetaker`).
+Docs follow: DESIGN, PRD (D-09 closed), legal drafts, ADR-0010, ARCHITECTURE, AGENTS §9.
+**Unchanged on purpose:** package scopes (`@meetyou/*`), the repo, Azure resource names
+(`meetyou-staging-*`), the `X-Minutes-Client` CSRF header (renaming it needs the web and API to
+deploy together), the GCP monitoring module (billing closed), the design artifact's title, test
+glossary data, and older session-log entries. The Workspace bot account Anirudh asked the admin
+to create was named "Minutes Notetaker"; renaming it is the admin's step (the runner's signed-in
+profile shows the account's own name). **Wordmark** (Anirudh: "blend in with the UI and use a
+better font"): no more Moonrise band behind the name; it sits on the glass like the nav, in DM Sans
+600 with tight tracking (already bundled, no new font), after a small Moonrise tile with "Z"
+(`web/src/screens/Wordmark.tsx`, one `PRODUCT_NAME` constant; DESIGN §5.1/§5.2). Checked in the
+Vite preview, light and dark, desktop and tablet widths. Checks: `pnpm check`. Not yet seen in
+real Chrome.
 
 ### 2026-12-02 — Anirudh (Claude Code) — Product landing page in the web app
 
