@@ -25,6 +25,8 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm format:check
       - run: pnpm lint
+      # Images install production dependencies only: a devDependency used at runtime crashes there.
+      - run: pnpm check:deps
       - run: pnpm typecheck
       - run: pnpm test
         env:

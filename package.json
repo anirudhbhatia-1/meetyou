@@ -12,7 +12,8 @@
     "format:check": "prettier --check .",
     "typecheck": "pnpm -r --if-present typecheck",
     "test": "pnpm -r --if-present test",
-    "check": "pnpm format:check && pnpm lint && pnpm typecheck && pnpm test"
+    "check:deps": "node scripts/check-runtime-deps.mjs",
+    "check": "pnpm format:check && pnpm lint && pnpm check:deps && pnpm typecheck && pnpm test"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

@@ -99,6 +99,18 @@ jobs:
       - name: Wait for the new revisions
         if: steps.apps.outputs.ready == 'true'
         run: |
+          # The new revision itself must turn Healthy: on 2026-12-02 the gateway's /healthz still
+          # answered while its new revision crash-looped, and the deploy passed.
+          for app in worker api gateway web; do
+            revision=$(az containerapp show --name "$PREFIX-$app" --resource-group "$RG" --query properties.latestRevisionName -o tsv)
+            state=''
+            for _ in $(seq 1 36); do
+              state=$(az containerapp revision show --name "$PREFIX-$app" --resource-group "$RG" --revision "$revision" --query properties.healthState -o tsv)
+              [ "$state" = Healthy ] && { echo "$revision healthy"; break; }
+              sleep 5
+            done
+            [ "$state" = Healthy ] || { echo "::error::$revision is $state, not Healthy"; exit 1; }
+          done
           for app in api gateway; do
             host=$(az containerapp show --name "$PREFIX-$app" --resource-group "$RG" --query properties.configuration.ingress.fqdn -o tsv)
             path=$([ "$app" = api ] && echo /health || echo /healthz)
