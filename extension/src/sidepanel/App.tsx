@@ -14,6 +14,7 @@ import { elapsedMs, type CaptureState } from '../background/capture-state.ts';
 import { DevView } from './DevView.tsx';
 import {
   send,
+  sendForOk,
   useCaptureState,
   useLimitWarningToast,
   useLiveFeed,
@@ -134,6 +135,14 @@ function PanelHeader({
   const timing = LIVE_STATUSES.has(state.status) && state.startedAt !== null;
   const now = useNow(timing);
   const canPause = LIVE_STATUSES.has(state.status);
+  const toast = useToast();
+  const togglePause = async () => {
+    const resuming = state.status === 'paused';
+    const ok = await sendForOk(resuming ? 'recording.resume' : 'recording.pause');
+    if (!ok) {
+      toast({ message: resuming ? "Couldn't resume. Try again." : "Couldn't pause. Try again." });
+    }
+  };
   return (
     <header className="panel-head">
       <div className="panel-status">
@@ -148,12 +157,7 @@ function PanelHeader({
         <span className="status-actions">
           {canPause && (
             <>
-              <Button
-                size="sm"
-                onClick={() =>
-                  send(state.status === 'paused' ? 'recording.resume' : 'recording.pause')
-                }
-              >
+              <Button size="sm" onClick={() => void togglePause()}>
                 {state.status === 'paused' ? 'Resume' : 'Pause'}
               </Button>
               <Button variant="primary" size="sm" onClick={() => send('recording.stop')}>

@@ -426,7 +426,9 @@ Recording options card (above) · **Post and start** (primary) · **Skip** (seco
   continues; log records "Note posted: No (failed)".
 
 ### 8.6 Side panel — Recording (D1, E1, E2)
-- **Header actions:** **Pause/Resume** (secondary) · **Stop** (primary).
+- **Header actions:** **Pause/Resume** (secondary) · **Stop** (primary). If pausing or resuming
+  fails, a toast says "Couldn't pause. Try again." / "Couldn't resume. Try again." and the state
+  stays as it was.
 - **Lane health row [SPEC] (C1, FR-LIV-07):** two level meters "You" and "Meet tab" + connection text
   "Good connection" / "Slow" (amber) / "Offline" (red).
 - **Video status [SPEC] (K1, FR-CAP-12..13):** one line under the lane health row (12, `muted`):
@@ -1074,7 +1076,7 @@ Sentence case everywhere. All strings in an i18n resource file from day one; Hin
 | Recording options | Record video · "Records what the Meet tab shows — the video grid and anything people present." · Video quality · Standard · Data saver · "Data saver uses less upload — good for slow or mobile connections." · What to record · Meet tab · Whole screen (P1) · "Video is off because recordings are deleted as soon as your notes are ready. Video is only kept for replay." · Change in Settings |
 | Consent | "Let everyone know?" · "We'll post this in Meet chat. You can edit it first." · Post and start · Skip · "You're responsible for getting consent where the law requires it." |
 | Consent default | "Hi all — I'm using Minutes to record this call (audio and screen) and take notes. Batayein agar aap comfortable nahi hain." · video off: "Hi all — I'm using Minutes to record this call (audio) and take notes. Batayein agar aap comfortable nahi hain." |
-| Recording | "Taking notes" · "Paused — nothing is being recorded" · "Listening… the transcript appears as people speak." · "Type a note and press Enter" |
+| Recording | "Taking notes" · "Paused — nothing is being recorded" · "Listening… the transcript appears as people speak." · "Type a note and press Enter" · "Couldn't pause. Try again." · "Couldn't resume. Try again." |
 | Video | "Recording screen" · "Recording your whole screen" · "Video off" · "Data saver (slow connection)" · "Uploading video — {N}%" · "You can close this panel. Keep Chrome open until it finishes." · "Preparing video…" · "Video is still uploading from the computer that recorded it" · "Video couldn't be saved. Audio and notes are fine." · "Screen recording stopped. Audio is still being recorded." |
 | Processing / ready | "Writing your notes…" · "Finishing the transcript" · "Finding decisions and to-dos" · "Linking every point to what was said" · "Your notes are ready" · Open notes |
 | Legend | "You wrote this" · "Added from the conversation" · "Click to see who said it" |

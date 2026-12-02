@@ -35,6 +35,18 @@ export function sendStart(consent?: ConsentChoice): void {
   });
 }
 
+/** A message whose reply is `{ ok }`; false when it failed or the background did not answer. */
+export async function sendForOk(type: BackgroundMessage['type']): Promise<boolean> {
+  try {
+    const reply = (await chrome.runtime.sendMessage({ target: 'background', type })) as
+      { ok?: unknown } | undefined;
+    return reply?.ok === true;
+  } catch (error: unknown) {
+    console.error('sidepanel: send failed', type, error);
+    return false;
+  }
+}
+
 export function send(type: BackgroundMessage['type']): void {
   const message = { target: 'background', type } as BackgroundMessage;
   chrome.runtime.sendMessage(message).catch((error: unknown) => {
@@ -335,8 +347,11 @@ export function useMeetingProgress(
         .catch(() => null)) as { progress?: MeetingProgressView | null } | null;
       if (!live || reply?.progress == null) return;
       setProgress(reply.progress);
-      // Nothing changes after the notes settle: polling on (two API GETs a tick) was waste.
-      if (settled.has(reply.progress.status)) clearInterval(timer);
+      // Nothing changes after the notes settle, except a video the server still prepares (§8.7
+      // "Preparing video…"); polling on beyond that (two API GETs a tick) was waste.
+      const videoPending =
+        reply.progress.videoStatus === 'uploading' || reply.progress.videoStatus === 'processing';
+      if (settled.has(reply.progress.status) && !videoPending) clearInterval(timer);
     };
     const timer = setInterval(() => void tick(), PROGRESS_POLL_MS);
     void tick();

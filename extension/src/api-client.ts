@@ -260,6 +260,7 @@ export async function fetchApiMeetingProgress(
     durationMs:
       meeting.endedAt === null ? null : Date.parse(meeting.endedAt) - Date.parse(meeting.startedAt),
     actionItems,
+    videoStatus: meeting.video?.status ?? null,
   };
 }
 
@@ -270,4 +271,6 @@ export interface MeetingProgressView {
   processingStep: Meeting['processingStep'];
   durationMs: number | null;
   actionItems: number;
+  /** The meeting's video on the server (ADR-0011); null when none was recorded. */
+  videoStatus: NonNullable<Meeting['video']>['status'] | null;
 }

@@ -506,16 +506,21 @@ async function startRecording(tabId: number | undefined, consent?: ConsentChoice
   if (MEET_CHAT_NOTICE_ENABLED) {
     void runConsentNotice(tabId, result.sessionId, session?.meetingId, recordVideo, consent);
   }
-  // Usually recording starts inside the call; the adapter only reports state changes, so ask.
-  if ((await readCallState(tabId)) === 'in_call') await applyCaptureEvent({ type: 'call_joined' });
-  // Already muted in Meet when recording starts: the adapter reports only changes (FR-CAP-11).
-  if ((await followMeetMute()) && (await readMuteState(tabId)) === true) await forwardMute(true);
+  // The adapter only reports changes, so ask once, now that capture runs, for both: usually
+  // recording starts inside the call, and Meet may already be muted (FR-CAP-11). One round trip
+  // instead of two (S5-X2); the title was read before the session existed.
+  const meet = await readMeetReply(tabId);
+  if (parseMeetStateReply(meet) === 'in_call') await applyCaptureEvent({ type: 'call_joined' });
+  if ((await followMeetMute()) && parseMeetMuteReply(meet) === true) await forwardMute(true);
 }
 
-async function readMuteState(tabId: number): Promise<boolean | null> {
+/** The Meet adapter's `meet.get-state` reply; null when no content script answered. */
+async function readMeetReply(tabId: number): Promise<unknown> {
   try {
-    return parseMeetMuteReply(await chrome.tabs.sendMessage(tabId, { type: 'meet.get-state' }));
-  } catch {
+    return (await chrome.tabs.sendMessage(tabId, { type: 'meet.get-state' })) as unknown;
+  } catch (error: unknown) {
+    // No content script answered; the tab URL and tab-close checks still apply.
+    logError('meet.get-state failed', error);
     return null;
   }
 }
@@ -785,22 +790,12 @@ async function stopIfCapturing(tabId: number): Promise<void> {
 
 /** Meet's title for the API session; null when the content script has none or is gone. */
 async function readMeetTitle(tabId: number): Promise<string | null> {
-  try {
-    return parseMeetTitle(await chrome.tabs.sendMessage(tabId, { type: 'meet.get-state' }));
-  } catch {
-    // No content script (e.g. reloaded extension): the meeting is simply untitled.
-    return null;
-  }
+  // No content script (e.g. reloaded extension): the meeting is simply untitled.
+  return parseMeetTitle(await readMeetReply(tabId));
 }
 
 async function readCallState(tabId: number): Promise<MeetCallState | null> {
-  try {
-    return parseMeetStateReply(await chrome.tabs.sendMessage(tabId, { type: 'meet.get-state' }));
-  } catch (error: unknown) {
-    // No content script answered; the tab URL and tab-close checks still apply.
-    logError('meet.get-state failed', error);
-    return null;
-  }
+  return parseMeetStateReply(await readMeetReply(tabId));
 }
 
 /** Marks the recording as in the call when the recorded tab reports `in_call`. */
@@ -1225,11 +1220,20 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       enqueueCapture(stopRecording);
       break;
     case 'recording.pause':
-      enqueueCapture(pauseRecording);
-      break;
-    case 'recording.resume':
-      enqueueCapture(resumeRecording);
-      break;
+    case 'recording.resume': {
+      // Replies `AuthReply`: a failure used to leave the button doing nothing (S5-X2).
+      const run = parsed.type === 'recording.pause' ? pauseRecording : resumeRecording;
+      captureQueue = captureQueue.then(async () => {
+        try {
+          await run();
+          sendResponse({ ok: true } satisfies AuthReply);
+        } catch (error: unknown) {
+          logError(`${parsed.type} failed`, error);
+          sendResponse({ ok: false } satisfies AuthReply);
+        }
+      });
+      return true;
+    }
     case 'recording.dismiss':
       enqueueCapture(async () => {
         const state = await loadCaptureState();

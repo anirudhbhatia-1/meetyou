@@ -197,6 +197,14 @@ body {
   font-size: 13px;
   color: var(--ink-3);
 }
+/* §8.7/§12.5 "Preparing video…": pulsing olive dot (static under reduced motion, styles.css). */
+.preparing-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--olive);
+  animation: pulse 1.6s infinite;
+}
 .upload-bar {
   width: 160px;
   height: 4px;

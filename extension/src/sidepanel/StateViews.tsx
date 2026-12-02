@@ -281,7 +281,7 @@ export function ProcessingView({
       <p className="state-text">
         This usually takes under a minute. You can close this panel — your notes keep being written.
       </p>
-      <UploadRow upload={upload} />
+      <UploadRow upload={upload} videoStatus={progress?.videoStatus ?? null} />
       <CallVideo sessionId={sessionId} />
       <Button onClick={() => send('recording.dismiss')}>Done</Button>
     </section>
@@ -324,7 +324,7 @@ export function NotesReadyView({
             {status === 'too_short' ? 'Open transcript' : 'Try again'}
           </Button>
         )}
-        <UploadRow upload={upload} />
+        <UploadRow upload={upload} videoStatus={progress?.videoStatus ?? null} />
         <Button onClick={() => send('recording.dismiss')}>Done</Button>
       </section>
     );
@@ -348,7 +348,7 @@ export function NotesReadyView({
           Open notes
         </Button>
       )}
-      <UploadRow upload={upload} />
+      <UploadRow upload={upload} videoStatus={progress?.videoStatus ?? null} />
       <CallVideo sessionId={sessionId} />
       <Button onClick={() => send('recording.dismiss')}>Done</Button>
     </section>
@@ -394,10 +394,29 @@ export function ErrorView({ state }: { state: CaptureState }) {
 
 type UploadProgress = { pending: number; uploaded: number } | null;
 
-/** "Uploading video — N%" (§8.7, ADR-0011 §3.3); hidden once nothing waits on this computer. */
-function UploadRow({ upload }: { upload: UploadProgress }) {
+/**
+ * "Uploading video — N%" while fragments wait on this computer, then "Preparing video…" while the
+ * server finalizes it (§8.7, ADR-0011 §3.3); hidden once the video is ready or there is none.
+ */
+function UploadRow({
+  upload,
+  videoStatus,
+}: {
+  upload: UploadProgress;
+  videoStatus: MeetingProgressView['videoStatus'];
+}) {
   const percent = upload === null ? null : uploadPercent(upload.pending, upload.uploaded);
-  if (percent === null) return null;
+  if (percent === null) {
+    if (videoStatus !== 'uploading' && videoStatus !== 'processing') return null;
+    return (
+      <div className="upload-row">
+        <span className="upload-line">
+          <span className="preparing-dot" aria-hidden />
+          <span>Preparing video…</span>
+        </span>
+      </div>
+    );
+  }
   return (
     <div className="upload-row">
       <span className="upload-line">
