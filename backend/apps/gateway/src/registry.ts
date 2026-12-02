@@ -6,6 +6,11 @@ import { z } from 'zod';
  * session after the instance that held it died. Durable audio itself is in the chunk store; this
  * holds the rest (workspace, meeting, codec, ended, STT health, batch-needed) and the spent stream
  * token IDs (ADR-0004 §4.4 single use). Redis in staging/production, memory in local dev and tests.
+ *
+ * Fencing (S5-H1): the instance that serves a connection claims the session, which sets `owner` and
+ * raises `epoch`. The newest claim wins, because the client chose where to connect. An instance
+ * serves a cached session only while the registry still names it with the same epoch, and state
+ * patches carry the epoch so a stale instance cannot change shared state.
  */
 export const SessionRecord = z.object({
   sessionId: z.string().min(1),
@@ -22,6 +27,10 @@ export const SessionRecord = z.object({
   /** Workspace glossary for provider key terms, read once at session start. */
   keyterms: z.array(z.string()),
   createdAt: z.number().int(),
+  /** Instance that claimed the session last; '' before the first claim. */
+  owner: z.string(),
+  /** Raised by every claim; a held session with an older epoch is stale. */
+  epoch: z.number().int().nonnegative(),
 });
 export type SessionRecord = z.infer<typeof SessionRecord>;
 
@@ -32,7 +41,10 @@ export type SessionPatch = Partial<
 export interface SessionRegistry {
   create(record: SessionRecord): Promise<void>;
   get(sessionId: string): Promise<SessionRecord | null>;
-  update(sessionId: string, patch: SessionPatch): Promise<void>;
+  /** Applies the patch; with `epoch`, only while the record still has that epoch (fencing). */
+  update(sessionId: string, patch: SessionPatch, epoch?: number): Promise<void>;
+  /** Makes `owner` the session's holder and returns the new epoch; null without a record. */
+  claim(sessionId: string, owner: string): Promise<number | null>;
   /** Marks a stream token ID spent; false when it was spent before (a replay). */
   spendTokenId(jti: string, ttlMs: number): Promise<boolean>;
   close(): Promise<void>;
@@ -60,10 +72,20 @@ export class MemorySessionRegistry implements SessionRegistry {
     return Promise.resolve(record === undefined ? null : { ...record });
   }
 
-  update(sessionId: string, patch: SessionPatch): Promise<void> {
+  update(sessionId: string, patch: SessionPatch, epoch?: number): Promise<void> {
     const record = this.#records.get(sessionId);
-    if (record !== undefined) this.#records.set(sessionId, { ...record, ...patch });
+    if (record !== undefined && (epoch === undefined || record.epoch === epoch)) {
+      this.#records.set(sessionId, { ...record, ...patch });
+    }
     return Promise.resolve();
+  }
+
+  claim(sessionId: string, owner: string): Promise<number | null> {
+    const record = this.#records.get(sessionId);
+    if (record === undefined) return Promise.resolve(null);
+    const epoch = record.epoch + 1;
+    this.#records.set(sessionId, { ...record, owner, epoch });
+    return Promise.resolve(epoch);
   }
 
   spendTokenId(jti: string, ttlMs: number): Promise<boolean> {
@@ -118,16 +140,32 @@ export class RedisSessionRegistry implements SessionRegistry {
     return fromHash(hash);
   }
 
-  async update(sessionId: string, patch: SessionPatch): Promise<void> {
+  async update(sessionId: string, patch: SessionPatch, epoch?: number): Promise<void> {
     const fields = Object.entries(toHash(patch)).flat();
     if (fields.length === 0) return;
-    // Only an existing record is patched; HSET alone would create a partial one without a TTL.
+    // Only an existing record is patched (HSET alone would create a partial one without a TTL),
+    // and with an epoch only while no other instance has claimed the session since.
     await this.#redis.eval(
-      "if redis.call('EXISTS', KEYS[1]) == 1 then return redis.call('HSET', KEYS[1], unpack(ARGV)) end return 0",
+      `if redis.call('EXISTS', KEYS[1]) == 0 then return 0 end
+       if ARGV[1] ~= '' and (redis.call('HGET', KEYS[1], 'epoch') or '0') ~= ARGV[1] then return 0 end
+       return redis.call('HSET', KEYS[1], unpack(ARGV, 2))`,
       1,
       this.#key(sessionId),
+      epoch === undefined ? '' : String(epoch),
       ...fields,
     );
+  }
+
+  async claim(sessionId: string, owner: string): Promise<number | null> {
+    const epoch = await this.#redis.eval(
+      `if redis.call('EXISTS', KEYS[1]) == 0 then return false end
+       redis.call('HSET', KEYS[1], 'owner', ARGV[1])
+       return redis.call('HINCRBY', KEYS[1], 'epoch', 1)`,
+      1,
+      this.#key(sessionId),
+      owner,
+    );
+    return typeof epoch === 'number' ? epoch : null;
   }
 
   async spendTokenId(jti: string, ttlMs: number): Promise<boolean> {
@@ -177,6 +215,9 @@ function fromHash(hash: Record<string, string>): SessionRecord | null {
     needsBatch: hash.needsBatch === '1',
     keyterms,
     createdAt: Number(hash.createdAt),
+    // Records written before fencing (rolling deploy) have neither field.
+    owner: hash.owner ?? '',
+    epoch: hash.epoch === undefined ? 0 : Number(hash.epoch),
   });
   return parsed.success ? parsed.data : null;
 }

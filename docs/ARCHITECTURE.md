@@ -346,6 +346,14 @@ length (u16 LE).
 - A WebSocket is bound to one gateway instance. If that instance dies, the client reconnects (any
   instance), the new instance loads state from Redis, and replay fills the gap.
 - Load balancer: WebSocket-capable, long idle timeouts, no sticky sessions required.
+- **Fencing (S5-H1, 2026-12-02):** the instance that serves a connection claims the session in
+  Redis. The claim sets `owner` and raises `epoch`. The newest claim wins, because the client chose
+  the instance. A held copy is served only while Redis still names this instance with the same
+  epoch. Otherwise it is dropped and the session is rebuilt from durable chunks. State patches
+  carry the epoch. Ending checks the claim first, so a stale copy cannot end a meeting twice.
+  Connected copies re-check every 10 s and drop the client with `session_moved` (retryable) once
+  they lose the claim. Still open: a chunk write already in flight on the old instance can land
+  after the takeover.
 
 ### 6.3 STT session management
 | Concern | Handling |

@@ -40,6 +40,8 @@ export const MAX_VIDEO_FRAGMENT_BYTES = 8 * 1024 * 1024;
  * (`session_ended`) and its STT streams are already closed.
  */
 export const ENDED_SESSION_TTL_MS = 24 * 60 * 60 * 1000;
+/** Held, connected sessions confirm their claim this often (S5-H1). */
+export const OWNERSHIP_CHECK_MS = 10_000;
 
 const SIGN_PATH = /^\/v1\/dev\/sessions\/([A-Za-z0-9_]+)\/video\/fragments:sign$/;
 const VIDEO_PUT_PATH = /^\/v1\/dev\/video\/([A-Za-z0-9_-]+)$/;
@@ -58,6 +60,10 @@ export function playableFragments(indices: readonly number[]): number {
 }
 
 export interface GatewayOptions {
+  /** This instance's name in the session registry (S5-H1 fencing); random by default. */
+  instanceId?: string;
+  /** How often held, connected sessions check they are still this instance's (S5-H1). */
+  ownershipCheckMs?: number;
   store: ChunkStore;
   stt: SttProvider | null;
   /** Dev session endpoints exist only here; real sessions come from the API (S2, ADR-0004). */
@@ -193,6 +199,7 @@ export function createGateway(options: GatewayOptions): Gateway {
   /** Sessions held by this instance; the registry knows every session (§6.2). */
   const sessions = new Map<string, StreamSession>();
   const registry = options.registry ?? new MemorySessionRegistry();
+  const instanceId = options.instanceId ?? `gw_${newUlid()}`;
   const finalizeMode = options.videoFinalize ?? (options.db === undefined ? 'local' : 'queue');
   const finalizer = finalizeMode === 'local' ? new LocalVideoFinalizer(options.store) : null;
   const sink =
@@ -230,7 +237,7 @@ export function createGateway(options: GatewayOptions): Gateway {
           .get(id)
           .then((record) =>
             record !== null && record.codec === null
-              ? registry.update(id, { ended: true, endedAt: Date.now() })
+              ? registry.update(id, { ended: true, endedAt: Date.now() }, session.epoch)
               : undefined,
           )
           .catch((error: unknown) => {
@@ -242,9 +249,43 @@ export function createGateway(options: GatewayOptions): Gateway {
   );
   sweep.unref();
 
-  const holdSession = (record: SessionRecord, names: readonly string[] = []): StreamSession => {
+  // A copy that lost its claim while a client was still attached (both instances alive, the client
+  // reached the other one too) stops within one check instead of writing duplicates (S5-H1).
+  const ownership = setInterval(() => {
+    for (const session of sessions.values()) {
+      if (!session.connected || session.ended) continue;
+      stillHolds(session)
+        .then((holds) => (holds ? undefined : fence(session)))
+        .catch((error: unknown) => {
+          log('registry.check_failed', { sessionId: session.sessionId, code: errorCode(error) });
+        });
+    }
+  }, options.ownershipCheckMs ?? OWNERSHIP_CHECK_MS);
+  ownership.unref();
+
+  /** False once another instance claimed the session after this copy did (S5-H1). */
+  const stillHolds = async (session: StreamSession): Promise<boolean> => {
+    const record = await registry.get(session.sessionId);
+    if (record === null || record.owner === '') return true;
+    return record.owner === instanceId && record.epoch === session.epoch;
+  };
+
+  /** Drops a stale copy: the client reconnects and is served from durable state (S5-H1). */
+  const fence = async (session: StreamSession): Promise<void> => {
+    if (sessions.get(session.sessionId) === session) sessions.delete(session.sessionId);
+    const timer = evictions.get(session.sessionId);
+    if (timer !== undefined) clearTimeout(timer);
+    evictions.delete(session.sessionId);
+    await session.fence();
+  };
+
+  const holdSession = (
+    record: SessionRecord,
+    names: readonly string[],
+    epoch: number,
+  ): StreamSession => {
     const { sessionId } = record;
-    const session = new StreamSession({
+    const session: StreamSession = new StreamSession({
       sessionId,
       workspaceId: record.workspaceId,
       meetingId: record.meetingId,
@@ -255,8 +296,10 @@ export function createGateway(options: GatewayOptions): Gateway {
       keyterms: record.keyterms,
       names,
       resume: { codec: record.codec, needsBatch: record.needsBatch },
+      epoch,
+      owns: (): Promise<boolean> => stillHolds(session),
       onState: (patch) => {
-        registry.update(sessionId, patch).catch((error: unknown) => {
+        registry.update(sessionId, patch, epoch).catch((error: unknown) => {
           log('registry.update_failed', { sessionId, code: errorCode(error) });
         });
       },
@@ -286,7 +329,11 @@ export function createGateway(options: GatewayOptions): Gateway {
   ): Promise<StreamSession | null> => {
     const held = sessions.get(sessionId);
     if (held !== undefined) {
-      return tokenWorkspace === undefined || held.workspaceId === tokenWorkspace ? held : null;
+      if (tokenWorkspace !== undefined && held.workspaceId !== tokenWorkspace) return null;
+      // Another instance may have served the client since: never resume from a stale copy.
+      if (held.ended || (await stillHolds(held))) return held;
+      log('session.stale_copy', { sessionId });
+      await fence(held);
     }
     const pending = loading.get(sessionId);
     if (pending !== undefined) return pending;
@@ -312,11 +359,15 @@ export function createGateway(options: GatewayOptions): Gateway {
             calendarKeyterms(await glossaryTerms(tx), await calendarAttendees(tx, meeting.id)),
           ),
           createdAt: Date.now(),
+          owner: '',
+          epoch: 0,
         };
         await registry.create(record);
       }
       if (record === null || record.ended) return null;
       if (tokenWorkspace !== undefined && record.workspaceId !== tokenWorkspace) return null;
+      const epoch = await registry.claim(sessionId, instanceId);
+      if (epoch === null) return null;
       // Names Meet showed before a failover live only in the old instance's memory; the
       // participants table has them, so later mentions stay spelled right.
       const names =
@@ -326,7 +377,7 @@ export function createGateway(options: GatewayOptions): Gateway {
               meetParticipantNames(tx, record.meetingId),
             );
       log('session.taken_over', { sessionId, nameCount: names.length });
-      return sessions.get(sessionId) ?? holdSession(record, names);
+      return sessions.get(sessionId) ?? holdSession(record, names, epoch);
     })();
     loading.set(sessionId, load);
     try {
@@ -607,9 +658,13 @@ export function createGateway(options: GatewayOptions): Gateway {
         needsBatch: false,
         keyterms,
         createdAt: Date.now(),
+        owner: '',
+        epoch: 0,
       };
       await registry.create(record);
-      holdSession(record);
+      const epoch = await registry.claim(sessionId, instanceId);
+      if (epoch === null) throw new Error('registry_claim_failed');
+      holdSession(record, [], epoch);
       const host = req.headers.host ?? 'localhost';
       log('session.created', { sessionId });
       json(req, res, 201, { sessionId, streamUrl: `ws://${host}/v1/stream` });
@@ -744,6 +799,7 @@ export function createGateway(options: GatewayOptions): Gateway {
       for (const timer of evictions.values()) clearTimeout(timer);
       evictions.clear();
       clearInterval(sweep);
+      clearInterval(ownership);
       await Promise.all([...sessions.values()].map((s) => s.shutdown()));
       if (options.registry === undefined) await registry.close();
       await new Promise<void>((resolve) => server.close(() => resolve()));

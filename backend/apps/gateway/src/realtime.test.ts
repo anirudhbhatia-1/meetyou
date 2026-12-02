@@ -128,6 +128,8 @@ function record(overrides: Partial<SessionRecord> = {}): SessionRecord {
     needsBatch: false,
     keyterms: [],
     createdAt: 1,
+    owner: '',
+    epoch: 0,
     ...overrides,
   };
 }
@@ -155,6 +157,21 @@ async function registryContract(make: () => Promise<SessionRegistry>): Promise<v
     // An unknown session is not created by a patch.
     await registry.update('ses_unknown', { ended: true });
     expect(await registry.get('ses_unknown')).toBeNull();
+    // Fencing (S5-H1): each claim names the holder and raises the epoch; a patch with an older
+    // epoch is ignored; a missing session cannot be claimed.
+    const c = record({ keyterms: [] });
+    await registry.create(c);
+    expect(await registry.claim(c.sessionId, 'gw_a')).toBe(1);
+    expect(await registry.claim(c.sessionId, 'gw_b')).toBe(2);
+    await registry.update(c.sessionId, { stt: 'down' }, 1);
+    await registry.update(c.sessionId, { needsBatch: true }, 2);
+    expect(await registry.get(c.sessionId)).toMatchObject({
+      owner: 'gw_b',
+      epoch: 2,
+      stt: 'ok',
+      needsBatch: true,
+    });
+    expect(await registry.claim('ses_unknown', 'gw_a')).toBeNull();
     const jti = `jti_${newUlid()}`;
     expect(await registry.spendTokenId(jti, 60_000)).toBe(true);
     expect(await registry.spendTokenId(jti, 60_000)).toBe(false);
@@ -231,6 +248,66 @@ describe('gateway failover (S2-04 "kill an instance")', () => {
     expect(refused.messages.find((m) => m.type === 'error')).toMatchObject({
       code: 'session_ended',
     });
+  });
+});
+
+describe('gateway fencing (S5-H1)', () => {
+  it('a stale copy on a live instance is fenced and the next resume reads durable state', async () => {
+    const store = new MemoryChunkStore();
+    const registry = new MemorySessionRegistry();
+    const tokens = new DevTokenIssuer();
+    const shared = {
+      store,
+      registry,
+      tokens,
+      stt: scriptedStt(),
+      devEndpoints: true,
+      ownershipCheckMs: 20,
+    };
+    const a = createGateway({ ...shared, instanceId: 'gw_a' });
+    const hostA = await listen(a);
+    const hostB = await listen(createGateway({ ...shared, instanceId: 'gw_b' }));
+    const token = async (host: string) =>
+      (await post(`http://${host}/v1/dev/sessions/${sessionId}/stream-token`)).streamToken ?? '';
+
+    const { sessionId = '' } = await post(`http://${hostA}/v1/dev/sessions`);
+    const first = new Client(hostA, await token(hostA));
+    await first.opened;
+    first.hello(sessionId);
+    await first.until((m) => m.some((x) => x.type === 'ready'));
+    first.send('them', 0, 99);
+    await first.until(() => first.ack('them') === 99);
+
+    // The client also reaches B (A is alive): B claims, and A's attached copy is fenced.
+    const second = new Client(hostB, await token(hostB));
+    await second.opened;
+    second.hello(sessionId, { me: -1, them: 99 });
+    await second.until((m) => m.some((x) => x.type === 'ready'));
+    await first.until((m) => m.some((x) => x.type === 'error'));
+    expect(first.messages.find((m) => m.type === 'error')).toMatchObject({
+      code: 'session_moved',
+      retryable: true,
+    });
+    expect(a.sessions.has(sessionId)).toBe(false);
+    second.send('them', 100, 199);
+    await second.until(() => second.ack('them') === 199);
+    second.socket.close();
+    await second.closed;
+
+    // Back on A: served from durable state (199), not from A's old copy (99).
+    const third = new Client(hostA, await token(hostA));
+    await third.opened;
+    third.hello(sessionId, { me: -1, them: 199 });
+    await third.until((m) => m.some((x) => x.type === 'ready'));
+    const ready = third.messages.find((m) => m.type === 'ready');
+    expect(ready?.type === 'ready' && ready.durableUpTo).toEqual({ me: -1, them: 199 });
+    third.send('them', 200, 249);
+    third.socket.send(JSON.stringify({ type: 'control', action: 'end', at: 25_000 }));
+    expect(await third.closed).toBe(1000);
+
+    const seqs = store.chunks.flatMap((c) => c.frames.map((f) => f.seq));
+    expect(seqs).toEqual(Array.from({ length: 250 }, (_, i) => i));
+    expect(await registry.get(sessionId)).toMatchObject({ owner: 'gw_a', epoch: 3, ended: true });
   });
 });
 

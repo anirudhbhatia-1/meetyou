@@ -85,6 +85,8 @@ export class StreamSession {
   readonly sessionId: string;
   readonly workspaceId: string;
   readonly meetingId: string;
+  /** The registry epoch this instance claimed the session with (S5-H1 fencing). */
+  readonly epoch: number;
   readonly #store: ChunkStore;
   readonly #stt: SttProvider | null;
   readonly #meter: UsageMeter;
@@ -119,6 +121,9 @@ export class StreamSession {
   #sttHealth: SttHealth = 'ok';
   #openFailures = 0;
   #needsBatch = false;
+  /** Another instance claimed the session: this copy writes nothing more (S5-H1). */
+  #fenced = false;
+  readonly #owns: () => Promise<boolean>;
   readonly #lastFrameAt: Record<Lane, number> = { me: 0, them: 0 };
 
   constructor(options: {
@@ -142,8 +147,14 @@ export class StreamSession {
     names?: readonly string[];
     /** State recorded by an earlier instance (takeover after a crash, §6.2). */
     resume?: { codec: Codec | null; needsBatch: boolean };
+    /** Registry epoch of this instance's claim; 0 without a registry claim. */
+    epoch?: number;
+    /** Whether this instance still holds the session; checked before ending it. */
+    owns?: () => Promise<boolean>;
   }) {
     this.sessionId = options.sessionId;
+    this.epoch = options.epoch ?? 0;
+    this.#owns = options.owns ?? (() => Promise.resolve(true));
     this.#onEnded = options.onEnded;
     this.workspaceId = options.workspaceId;
     this.meetingId = options.meetingId ?? options.sessionId;
@@ -180,6 +191,25 @@ export class StreamSession {
 
   get ended(): boolean {
     return this.#ended;
+  }
+
+  get fenced(): boolean {
+    return this.#fenced;
+  }
+
+  /**
+   * Another instance claimed the session (S5-H1): drop the client (it reconnects and is served by
+   * whichever instance claims next, from durable state), close provider streams, write nothing more.
+   * The session is not ended: the current holder ends it.
+   */
+  async fence(): Promise<void> {
+    if (this.#fenced) return;
+    this.#fenced = true;
+    log('session.fenced', { sessionId: this.sessionId });
+    const socket = this.#socket;
+    this.#socket = null;
+    if (socket !== null) this.#fail(socket, 'session_moved', true);
+    await this.shutdown();
   }
 
   attach(socket: WebSocket): void {
@@ -241,6 +271,10 @@ export class StreamSession {
     }
     if (this.#ended) {
       this.#fail(socket, 'session_ended', false);
+      return;
+    }
+    if (this.#fenced) {
+      this.#fail(socket, 'session_moved', true);
       return;
     }
     if (this.#codec === null) this.#onState({ codec: parsed.format.codec });
@@ -370,7 +404,7 @@ export class StreamSession {
 
   #writeChunk(lane: Lane, force: boolean): Promise<void> {
     const lanes = this.#lanes;
-    if (lanes === null) return Promise.resolve();
+    if (lanes === null || this.#fenced) return Promise.resolve();
     const chunk = lanes[lane].take(force);
     if (chunk === null) return this.#writes[lane];
     const lastSeq = chunk.frames.at(-1)?.seq ?? -1;
@@ -500,6 +534,12 @@ export class StreamSession {
     // Two quick `control end` frames must not run this twice (double summarize enqueue).
     if (this.#ending) return;
     this.#ending = true;
+    // A stale copy must not end the meeting (a second summary, S5-H1); the holder ends it.
+    if (!(await this.#owns().catch(() => false))) {
+      this.#ending = false;
+      await this.fence();
+      return;
+    }
     this.#ended = true;
     this.#onState({ ended: true, endedAt: Date.now() });
     await Promise.all(LANES.map((l) => this.#writeChunk(l, true)));
@@ -565,8 +605,11 @@ export class StreamSession {
     kind: 'segments' | 'usage' | 'ended' | 'video' | 'speakers',
     write: (target: SessionTarget) => Promise<void>,
   ): void {
+    if (this.#fenced) return;
     const target = this.#target;
     this.#sinkWrites = this.#sinkWrites.then(async () => {
+      // Queued before the fence: the instance that claimed the session writes from now on.
+      if (this.#fenced) return;
       try {
         await write(target);
       } catch (error: unknown) {
