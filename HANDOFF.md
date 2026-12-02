@@ -6,7 +6,7 @@ pointer to where the full detail lives — the linked document stays the source 
 
 | Field | Value |
 |---|---|
-| Last updated | 2026-12-02 (Anirudh, Claude Code, product renamed Zeno; product landing page; Stage 5 hardening S5-H1..H5, C1/C2, X2) |
+| Last updated | 2026-12-02 (Anirudh, Claude Code, landing footer; product renamed Zeno; product landing page; Stage 5 hardening S5-H1..H5, C1/C2, X2) |
 | Updated by | Anirudh (Codex) |
 | Repository | [anirudhbhatia-1/meetyou](https://github.com/anirudhbhatia-1/meetyou) — branches `main`, `anirudh`, `Gauravbro` |
 | Current stage | **Stage 4** complete in code; 2026-11-09 audit fixes landed; Stage-5 hardening planned (AUDIT §4); real Chrome/Meet checks pending (§7) |
@@ -208,6 +208,19 @@ Gaurav's S3-07..S3-11 — Gaurav should not start them).** **Stage 4 is complete
 ## 9. Session log
 
 Newest first. One entry per working session (either person).
+
+### 2026-12-02 — Anirudh (Claude Code) — Landing page closing footer
+
+Anirudh shared two screen recordings of other sites' page ends as references (a dark footer
+revealed under the page as it scrolls away; a giant wordmark across the bottom) and asked for
+"something like this" at the end of the landing page. Built our own version (DESIGN §7.6): the page
+is a sheet with rounded bottom corners lifting off a sticky night footer that holds the closing
+call to action (the old final section moved here), link columns and a giant Moonrise "Zeno". New
+`night*` tokens with contrast tests (`shared/design-tokens`). The reveal only runs where the whole
+footer fits on screen (≥ 861 × 760), because a taller sticky footer would hide its own top. Checked
+in the Vite preview: 1440 × 860 light and dark, 375 × 812 phone (static footer, no horizontal
+scroll). **Naming note:** one of the reference sites is a corporate travel product also called
+Zeno (by Serko); worth a trademark check before launch (D-09).
 
 ### 2026-12-02 — Anirudh (Claude Code) — Product renamed Zeno (D-09 closed)
 

@@ -749,33 +749,173 @@
   color: var(--muted);
 }
 
-/* Closing call to action */
-.lp-final-wrap {
-  padding: 24px 16px;
+/* Closing footer (night, both appearances). The page is a sheet with rounded bottom corners;
+   on tall enough screens the footer is pinned beneath it and revealed as the sheet scrolls away. */
+.lp-sheet {
+  position: relative;
+  z-index: 1;
+  background: var(--paper);
+  border-radius: 0 0 36px 36px;
+  border-bottom: 1px solid var(--hairline);
+  padding-bottom: 24px;
 }
-.lp-final {
-  max-width: 1152px;
-  border-radius: var(--radius-sheet);
-  background: var(--backdrop);
-  border: 1px solid var(--hairline);
-  padding: clamp(48px, 7vw, 96px) 24px;
-  display: flex;
-  flex-direction: column;
+.lp-end {
+  position: relative;
+  z-index: 0;
+  margin-top: -36px;
+  padding-top: 36px;
+  overflow: hidden;
+  background: var(--night);
+  color: var(--night-ink);
+}
+/* Only where the whole footer fits on screen, or its top could never be scrolled into view. */
+@media (min-width: 861px) and (min-height: 760px) {
+  .lp-end {
+    position: sticky;
+    bottom: 0;
+  }
+}
+.lp-end-in {
+  padding-top: clamp(40px, 6vh, 72px);
+  display: grid;
+  gap: clamp(28px, 4.5vh, 48px);
+}
+.lp-end-cta {
+  display: grid;
+  grid-template-columns: minmax(0, 1.1fr) minmax(80px, 0.7fr) minmax(0, 0.9fr);
   align-items: center;
-  gap: 20px;
+  gap: 24px;
+  padding-bottom: clamp(28px, 4.5vh, 48px);
+  border-bottom: 1px solid var(--night-line);
+}
+.lp-end-h {
+  margin: 0;
+  font: 400 clamp(34px, 4.2vw, 52px) / 1.05 var(--font-serif);
+  letter-spacing: -0.02em;
+}
+.lp-end-line {
+  width: 100%;
+  height: 90px;
+  overflow: visible;
+}
+.lp-end-line path {
+  fill: none;
+  stroke: var(--night-muted);
+  stroke-width: 1.5;
+  stroke-dasharray: 5 6;
+  vector-effect: non-scaling-stroke;
+}
+.lp-end-side {
+  display: grid;
+  gap: 18px;
+  justify-items: start;
+}
+.lp-end-side p {
+  font-size: 17px;
+  line-height: 1.5;
+}
+.lp-end .lp-ctas {
+  justify-content: flex-start;
+}
+.lp-end .btn-primary {
+  background: var(--night-ink);
+  color: var(--night);
+}
+.lp-end .btn-primary:hover:not(:disabled) {
+  background: var(--night-mark-from);
+}
+.lp-end :focus-visible {
+  outline: 2px solid var(--night-mark-to);
+  outline-offset: 3px;
+}
+.lp-end-links {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 24px;
+}
+.lp-end-label {
+  margin-bottom: 10px;
+  font-size: 12px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--night-muted);
+}
+.lp-end-links ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 2px;
+}
+.lp-end-links button,
+.lp-end-links a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 28px;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-size: 15px;
+  color: var(--night-ink);
+  text-decoration: none;
+  cursor: pointer;
+}
+.lp-end-links button:hover,
+.lp-end-links a:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.lp-end-note {
+  max-width: 28ch;
+  font-size: 15px;
+  line-height: 1.5;
+}
+.lp-end-meta {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 8px 24px;
+  font-size: 13px;
+  color: var(--night-muted);
+}
+/* The signature at the end: the name across the full width in Moonrise, cut by the page edge. */
+.lp-end-mark {
+  margin: clamp(8px, 2vh, 24px) 0 0;
   text-align: center;
-}
-.lp-foot {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  padding-top: 40px;
-  padding-bottom: 56px;
+  font: 600 min(27vw, 36vh, 400px) / 0.78 var(--font-sans);
+  letter-spacing: -0.065em;
+  background: linear-gradient(120deg, var(--night-mark-from), var(--night-mark-to));
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  user-select: none;
+  /* Let the baseline sit on the page edge, as if the word continues below it. */
+  margin-bottom: -0.1em;
 }
 
 @media (max-width: 860px) {
   .lp-nav-links {
     display: none;
+  }
+  .lp-sheet {
+    border-radius: 0 0 24px 24px;
+  }
+  .lp-end-cta {
+    grid-template-columns: 1fr;
+  }
+  .lp-end-line {
+    display: none;
+  }
+  .lp-end-links {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .lp-end-links > :last-child {
+    grid-column: 1 / -1;
+  }
+  .lp-end-mark {
+    margin-top: 20px;
+    font-size: 30vw;
   }
   .lp-hero {
     padding-top: 56px;

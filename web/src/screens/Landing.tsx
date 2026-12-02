@@ -4,7 +4,7 @@ import { useState, type MouseEvent, type ReactNode } from 'react';
 import { TEMPLATE_LABEL } from '../lib/format.ts';
 import { href, type Route } from '../lib/router.ts';
 import { GoogleMark } from './SignIn.tsx';
-import { WordmarkText } from './Wordmark.tsx';
+import { PRODUCT_NAME, WordmarkText } from './Wordmark.tsx';
 import './landing.css';
 
 /**
@@ -113,6 +113,15 @@ const FAQ: readonly { q: string; a: string }[] = [
   },
 ];
 
+/** Page sections, in the top nav and the footer. */
+const SECTIONS: [id: string, label: string][] = [
+  ['lp-how', 'How it works'],
+  ['lp-features', 'Features'],
+  ['lp-hinglish', 'Hinglish'],
+  ['lp-privacy', 'Privacy'],
+  ['lp-faq', 'FAQ'],
+];
+
 function scrollToSection(id: string) {
   const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   document.getElementById(id)?.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth' });
@@ -155,364 +164,417 @@ export function Landing(props: LandingProps) {
 
   return (
     <div className="lp">
-      <header className="lp-nav">
-        <nav className="lp-wrap lp-nav-in" aria-label="Main">
-          <a className="lp-mark" href={href({ screen: props.signedIn ? 'home' : 'welcome' })}>
-            <WordmarkText />
-          </a>
-          <ul className="lp-nav-links">
-            {[
-              ['lp-how', 'How it works'],
-              ['lp-features', 'Features'],
-              ['lp-hinglish', 'Hinglish'],
-              ['lp-privacy', 'Privacy'],
-              ['lp-faq', 'FAQ'],
-            ].map(([id, label]) => (
-              <li key={id}>
-                <button type="button" onClick={() => scrollToSection(id as string)}>
-                  {label}
-                </button>
-              </li>
-            ))}
-          </ul>
-          {props.signedIn ? (
-            <a className="btn btn-primary btn-md" href={href({ screen: 'home' })}>
-              Open your library
+      {/* The page is a sheet that lifts off the closing footer as you reach the end. */}
+      <div className="lp-sheet">
+        <header className="lp-nav">
+          <nav className="lp-wrap lp-nav-in" aria-label="Main">
+            <a className="lp-mark" href={href({ screen: props.signedIn ? 'home' : 'welcome' })}>
+              <WordmarkText />
             </a>
-          ) : (
-            <Button
-              variant="primary"
-              disabled={props.busy}
-              onClick={() => props.onSignIn(href({ screen: 'home' }))}
-            >
-              Sign in
-            </Button>
-          )}
-        </nav>
-      </header>
-
-      <main>
-        <section className="lp-hero">
-          <div className="lp-wrap lp-hero-in">
-            <p className="lp-pill">
-              <strong>Bot-free</strong> Nothing joins your call
-            </p>
-            <h1 className="lp-h1">
-              Meeting notes that understand <em>Hinglish</em>.
-            </h1>
-            <p className="lp-lede">
-              Zeno records your Google Meet calls from inside Chrome, transcribes both sides live,
-              and turns your own notes into a summary where every line points back to what was said.
-            </p>
-            {!props.signedIn && props.failed && (
-              <Banner tone="error">Sign-in didn&rsquo;t finish. Try again.</Banner>
-            )}
-            <div className="lp-ctas">
-              {primary}
-              <Button variant="secondary" size="lg" onClick={() => scrollToSection('lp-how')}>
-                See how it works
-              </Button>
-            </div>
-            <p className="meta">
-              {CHROME_STORE_URL === null ? (
-                <>The Chrome extension isn&rsquo;t on the Chrome Web Store yet.</>
-              ) : (
-                <a href={CHROME_STORE_URL}>Get the Chrome extension</a>
-              )}{' '}
-              {!props.signedIn && 'Sign-in asks only for your name and email.'}
-            </p>
-          </div>
-          <HeroMock />
-        </section>
-
-        <section className="lp-strip" aria-label="Languages and platforms">
-          <div className="lp-wrap lp-strip-in">
-            <span className="lp-overline">Built for</span>
-            <span className="lp-strip-lang">English</span>
-            <span className="lp-strip-lang">Hindi</span>
-            <span className="lp-strip-lang">Hinglish</span>
-            <span className="lp-strip-rule" aria-hidden />
-            <span>Google Meet today</span>
-            <span>Zoom and Teams next</span>
-          </div>
-        </section>
-
-        <section id="lp-how" className="lp-section lp-white">
-          <div className="lp-wrap lp-stack">
-            <SectionHead
-              kicker="How it works"
-              title="You take the notes that matter. Zeno fills in the rest."
-            />
-            <div className="lp-cards">
-              <article className="lp-card">
-                <span className="lp-step">1</span>
-                <h3>Press Start in Meet</h3>
-                <p>
-                  A small prompt appears when your call begins. Nothing records until you click, and
-                  a recording pill stays on screen the whole time.
-                </p>
-                <span className="lp-rec">
-                  <span className="lp-rec-dot" aria-hidden />
-                  Recording · <span className="num">12:48</span>
-                </span>
-              </article>
-              <article className="lp-card">
-                <span className="lp-step">2</span>
-                <h3>Jot a few words</h3>
-                <p>
-                  Type in the side panel next to a live transcript. Your notes become the outline of
-                  the summary. Start a line with DECISION, ACTION or QUESTION to mark it.
-                </p>
-                <span className="lp-tags">
-                  <span>DECISION</span>
-                  <span>ACTION</span>
-                  <span>QUESTION</span>
-                </span>
-              </article>
-              <article className="lp-card">
-                <span className="lp-step">3</span>
-                <h3>Get notes you can check</h3>
-                <p>
-                  When the call ends you get a summary, decisions and action items. Every AI line
-                  carries a numbered citation that opens the moment in the transcript.
-                </p>
-                <GoLink auth={props} to={{ screen: 'meetings' }}>
-                  Open your meetings <Icon name="chevron-right" size={14} />
-                </GoLink>
-              </article>
-            </div>
-          </div>
-        </section>
-
-        <section id="lp-features" className="lp-section">
-          <div className="lp-wrap lp-stack">
-            <div className="lp-head-row">
-              <SectionHead
-                kicker="Features"
-                title="Everything from the call, in one place you can trust."
-              />
-              <p className="lp-aside">
-                Recordings, transcripts and notes live in this web library, so you can open them
-                from any device.
-              </p>
-            </div>
-            <div className="lp-cards">
-              {LANDING_FEATURES.map((f) => (
-                <article key={f.art} className="lp-card">
-                  <FeatureArt art={f.art} />
-                  <h3>{f.title}</h3>
-                  <p>{f.body}</p>
-                  <GoLink auth={props} to={f.link.to}>
-                    {f.link.label} <Icon name="chevron-right" size={14} />
-                  </GoLink>
-                </article>
-              ))}
-            </div>
-          </div>
-        </section>
-
-        <section id="lp-hinglish" className="lp-section lp-white">
-          <div className="lp-wrap lp-split">
-            <div className="lp-stack-sm">
-              <SectionHead
-                kicker="Hinglish"
-                title="Switching languages mid-sentence is how we talk. Your notes keep up."
-              />
-              <p className="lp-body">
-                Zeno is tuned for English, Hindi and Hinglish in the same breath. Hindi shows in
-                Roman script so everyone can read it, and the original transcription is always kept
-                alongside.
-              </p>
-              <ul className="lp-checks">
-                <li>
-                  <Icon name="check" size={16} />
-                  Names from your calendar invite and the call are spelled right
-                </li>
-                <li>
-                  <Icon name="check" size={16} />
-                  Add your own names and words in Settings → Vocabulary
-                </li>
-                <li>
-                  <Icon name="check" size={16} />A second, more careful transcription pass after the
-                  call
-                </li>
-              </ul>
-              <GoLink auth={props} to={{ screen: 'settings' }}>
-                Set your language and vocabulary <Icon name="chevron-right" size={14} />
-              </GoLink>
-            </div>
-            <figure className="lp-panel lp-hinglish">
-              <figcaption className="visually-hidden">An example Hinglish line</figcaption>
-              <div>
-                <p className="lp-overline">Shown in your notes</p>
-                <p className="lp-quote">
-                  “Client ne bola ki <mark>rollout</mark> next sprint mein karna hai, toh QA abhi
-                  start karo.”
-                </p>
-              </div>
-              <hr />
-              <div>
-                <p className="lp-overline">Original, always kept</p>
-                <p className="lp-raw" lang="hi">
-                  क्लाइंट ने बोला कि rollout next sprint में करना है, तो QA अभी start करो।
-                </p>
-              </div>
-              <hr />
-              <div>
-                <p className="lp-overline">In the summary</p>
-                <p className="lp-ai">
-                  The client wants the rollout next sprint, so QA starts now.{' '}
-                  <span className="lp-cite">21</span>
-                </p>
-              </div>
-            </figure>
-          </div>
-        </section>
-
-        <section className="lp-section">
-          <div className="lp-wrap lp-stack lp-center">
-            <SectionHead
-              kicker="Your call, every call"
-              title="No bot by default. A notetaker when you want one."
-              center
-            />
-            <Segmented
-              label="How Zeno joins"
-              options={[
-                { value: 'extension', label: 'Use the extension' },
-                { value: 'notetaker', label: 'Send notetaker' },
-              ]}
-              value={capture}
-              onChange={setCapture}
-            />
-            <div className="lp-panel lp-choice" aria-live="polite">
-              {capture === 'extension' ? (
-                <>
-                  <div className="lp-stack-sm">
-                    <h3>Bot-free, right in your browser</h3>
-                    <p className="lp-body">
-                      The Chrome extension listens from your own tab. No extra guest in the call,
-                      and your notepad sits in the side panel.
-                    </p>
-                  </div>
-                  <ul className="lp-checks">
-                    <li>
-                      <Icon name="check" size={16} />
-                      Your voice and the meeting on separate lanes
-                    </li>
-                    <li>
-                      <Icon name="check" size={16} />
-                      Live transcript and notes as you go
-                    </li>
-                    <li>
-                      <Icon name="check" size={16} />
-                      Screen video recorded with the audio, if you want it
-                    </li>
-                  </ul>
-                </>
-              ) : (
-                <>
-                  <div className="lp-stack-sm">
-                    <span className="lp-soon">Coming soon</span>
-                    <h3>A named guest that takes notes for you</h3>
-                    <p className="lp-body">
-                      Can&rsquo;t install an extension? Send the Zeno notetaker. It joins as an
-                      honest, clearly named guest and records the meeting&rsquo;s audio.
-                    </p>
-                  </div>
-                  <ul className="lp-checks">
-                    <li>
-                      <Icon name="check" size={16} />
-                      Chosen per meeting, never a default
-                    </li>
-                    <li>
-                      <Icon name="check" size={16} />
-                      Audio only, same transcript and summary
-                    </li>
-                    <li>
-                      <Icon name="check" size={16} />
-                      Lands in the same library
-                    </li>
-                  </ul>
-                </>
-              )}
-            </div>
-          </div>
-        </section>
-
-        <section className="lp-section lp-white">
-          <div className="lp-wrap lp-split">
-            <div className="lp-stack-sm">
-              <SectionHead kicker="Templates" title="The right shape for every kind of meeting." />
-              <p className="lp-body">
-                Pick a template and regenerate in a click. Need it formal? MoM writes third-person
-                minutes of meeting with agenda, decisions and owners.
-              </p>
-              <GoLink auth={props} to={{ screen: 'settings' }}>
-                Choose your default template <Icon name="chevron-right" size={14} />
-              </GoLink>
-            </div>
-            <ul className="lp-chips" aria-label="Templates">
-              {Object.values(TEMPLATE_LABEL).map((label, i) => (
-                <li key={label} className={i === 0 ? 'on' : ''}>
-                  {label}
+            <ul className="lp-nav-links">
+              {SECTIONS.map(([id, label]) => (
+                <li key={id}>
+                  <button type="button" onClick={() => scrollToSection(id)}>
+                    {label}
+                  </button>
                 </li>
               ))}
             </ul>
-          </div>
-        </section>
+            {props.signedIn ? (
+              <a className="btn btn-primary btn-md" href={href({ screen: 'home' })}>
+                Open your library
+              </a>
+            ) : (
+              <Button
+                variant="primary"
+                disabled={props.busy}
+                onClick={() => props.onSignIn(href({ screen: 'home' }))}
+              >
+                Sign in
+              </Button>
+            )}
+          </nav>
+        </header>
 
-        <section id="lp-privacy" className="lp-section">
-          <div className="lp-wrap lp-stack">
-            <SectionHead kicker="Privacy" title="Private by design, in plain language." />
-            <div className="lp-cards lp-cards-4">
-              {PRIVACY.map((p) => (
-                <article key={p.title} className="lp-card">
-                  <Icon name={p.icon} size={22} />
-                  <h3>{p.title}</h3>
-                  <p>{p.body}</p>
+        <main>
+          <section className="lp-hero">
+            <div className="lp-wrap lp-hero-in">
+              <p className="lp-pill">
+                <strong>Bot-free</strong> Nothing joins your call
+              </p>
+              <h1 className="lp-h1">
+                Meeting notes that understand <em>Hinglish</em>.
+              </h1>
+              <p className="lp-lede">
+                Zeno records your Google Meet calls from inside Chrome, transcribes both sides live,
+                and turns your own notes into a summary where every line points back to what was
+                said.
+              </p>
+              {!props.signedIn && props.failed && (
+                <Banner tone="error">Sign-in didn&rsquo;t finish. Try again.</Banner>
+              )}
+              <div className="lp-ctas">
+                {primary}
+                <Button variant="secondary" size="lg" onClick={() => scrollToSection('lp-how')}>
+                  See how it works
+                </Button>
+              </div>
+              <p className="meta">
+                {CHROME_STORE_URL === null ? (
+                  <>The Chrome extension isn&rsquo;t on the Chrome Web Store yet.</>
+                ) : (
+                  <a href={CHROME_STORE_URL}>Get the Chrome extension</a>
+                )}{' '}
+                {!props.signedIn && 'Sign-in asks only for your name and email.'}
+              </p>
+            </div>
+            <HeroMock />
+          </section>
+
+          <section className="lp-strip" aria-label="Languages and platforms">
+            <div className="lp-wrap lp-strip-in">
+              <span className="lp-overline">Built for</span>
+              <span className="lp-strip-lang">English</span>
+              <span className="lp-strip-lang">Hindi</span>
+              <span className="lp-strip-lang">Hinglish</span>
+              <span className="lp-strip-rule" aria-hidden />
+              <span>Google Meet today</span>
+              <span>Zoom and Teams next</span>
+            </div>
+          </section>
+
+          <section id="lp-how" className="lp-section lp-white">
+            <div className="lp-wrap lp-stack">
+              <SectionHead
+                kicker="How it works"
+                title="You take the notes that matter. Zeno fills in the rest."
+              />
+              <div className="lp-cards">
+                <article className="lp-card">
+                  <span className="lp-step">1</span>
+                  <h3>Press Start in Meet</h3>
+                  <p>
+                    A small prompt appears when your call begins. Nothing records until you click,
+                    and a recording pill stays on screen the whole time.
+                  </p>
+                  <span className="lp-rec">
+                    <span className="lp-rec-dot" aria-hidden />
+                    Recording · <span className="num">12:48</span>
+                  </span>
                 </article>
-              ))}
+                <article className="lp-card">
+                  <span className="lp-step">2</span>
+                  <h3>Jot a few words</h3>
+                  <p>
+                    Type in the side panel next to a live transcript. Your notes become the outline
+                    of the summary. Start a line with DECISION, ACTION or QUESTION to mark it.
+                  </p>
+                  <span className="lp-tags">
+                    <span>DECISION</span>
+                    <span>ACTION</span>
+                    <span>QUESTION</span>
+                  </span>
+                </article>
+                <article className="lp-card">
+                  <span className="lp-step">3</span>
+                  <h3>Get notes you can check</h3>
+                  <p>
+                    When the call ends you get a summary, decisions and action items. Every AI line
+                    carries a numbered citation that opens the moment in the transcript.
+                  </p>
+                  <GoLink auth={props} to={{ screen: 'meetings' }}>
+                    Open your meetings <Icon name="chevron-right" size={14} />
+                  </GoLink>
+                </article>
+              </div>
             </div>
-            <GoLink auth={props} to={{ screen: 'settings' }}>
-              Review your privacy settings <Icon name="chevron-right" size={14} />
-            </GoLink>
-          </div>
-        </section>
+          </section>
 
-        <section id="lp-faq" className="lp-section lp-white">
-          <div className="lp-wrap lp-faq">
-            <h2 className="lp-h2 lp-center">Questions</h2>
-            <div className="lp-faq-list">
-              {FAQ.map((f) => (
-                <details key={f.q}>
-                  <summary>
-                    {f.q}
-                    <Icon name="chevron-down" size={18} />
-                  </summary>
-                  <p>{f.a}</p>
-                </details>
-              ))}
+          <section id="lp-features" className="lp-section">
+            <div className="lp-wrap lp-stack">
+              <div className="lp-head-row">
+                <SectionHead
+                  kicker="Features"
+                  title="Everything from the call, in one place you can trust."
+                />
+                <p className="lp-aside">
+                  Recordings, transcripts and notes live in this web library, so you can open them
+                  from any device.
+                </p>
+              </div>
+              <div className="lp-cards">
+                {LANDING_FEATURES.map((f) => (
+                  <article key={f.art} className="lp-card">
+                    <FeatureArt art={f.art} />
+                    <h3>{f.title}</h3>
+                    <p>{f.body}</p>
+                    <GoLink auth={props} to={f.link.to}>
+                      {f.link.label} <Icon name="chevron-right" size={14} />
+                    </GoLink>
+                  </article>
+                ))}
+              </div>
+            </div>
+          </section>
+
+          <section id="lp-hinglish" className="lp-section lp-white">
+            <div className="lp-wrap lp-split">
+              <div className="lp-stack-sm">
+                <SectionHead
+                  kicker="Hinglish"
+                  title="Switching languages mid-sentence is how we talk. Your notes keep up."
+                />
+                <p className="lp-body">
+                  Zeno is tuned for English, Hindi and Hinglish in the same breath. Hindi shows in
+                  Roman script so everyone can read it, and the original transcription is always
+                  kept alongside.
+                </p>
+                <ul className="lp-checks">
+                  <li>
+                    <Icon name="check" size={16} />
+                    Names from your calendar invite and the call are spelled right
+                  </li>
+                  <li>
+                    <Icon name="check" size={16} />
+                    Add your own names and words in Settings → Vocabulary
+                  </li>
+                  <li>
+                    <Icon name="check" size={16} />A second, more careful transcription pass after
+                    the call
+                  </li>
+                </ul>
+                <GoLink auth={props} to={{ screen: 'settings' }}>
+                  Set your language and vocabulary <Icon name="chevron-right" size={14} />
+                </GoLink>
+              </div>
+              <figure className="lp-panel lp-hinglish">
+                <figcaption className="visually-hidden">An example Hinglish line</figcaption>
+                <div>
+                  <p className="lp-overline">Shown in your notes</p>
+                  <p className="lp-quote">
+                    “Client ne bola ki <mark>rollout</mark> next sprint mein karna hai, toh QA abhi
+                    start karo.”
+                  </p>
+                </div>
+                <hr />
+                <div>
+                  <p className="lp-overline">Original, always kept</p>
+                  <p className="lp-raw" lang="hi">
+                    क्लाइंट ने बोला कि rollout next sprint में करना है, तो QA अभी start करो।
+                  </p>
+                </div>
+                <hr />
+                <div>
+                  <p className="lp-overline">In the summary</p>
+                  <p className="lp-ai">
+                    The client wants the rollout next sprint, so QA starts now.{' '}
+                    <span className="lp-cite">21</span>
+                  </p>
+                </div>
+              </figure>
+            </div>
+          </section>
+
+          <section className="lp-section">
+            <div className="lp-wrap lp-stack lp-center">
+              <SectionHead
+                kicker="Your call, every call"
+                title="No bot by default. A notetaker when you want one."
+                center
+              />
+              <Segmented
+                label="How Zeno joins"
+                options={[
+                  { value: 'extension', label: 'Use the extension' },
+                  { value: 'notetaker', label: 'Send notetaker' },
+                ]}
+                value={capture}
+                onChange={setCapture}
+              />
+              <div className="lp-panel lp-choice" aria-live="polite">
+                {capture === 'extension' ? (
+                  <>
+                    <div className="lp-stack-sm">
+                      <h3>Bot-free, right in your browser</h3>
+                      <p className="lp-body">
+                        The Chrome extension listens from your own tab. No extra guest in the call,
+                        and your notepad sits in the side panel.
+                      </p>
+                    </div>
+                    <ul className="lp-checks">
+                      <li>
+                        <Icon name="check" size={16} />
+                        Your voice and the meeting on separate lanes
+                      </li>
+                      <li>
+                        <Icon name="check" size={16} />
+                        Live transcript and notes as you go
+                      </li>
+                      <li>
+                        <Icon name="check" size={16} />
+                        Screen video recorded with the audio, if you want it
+                      </li>
+                    </ul>
+                  </>
+                ) : (
+                  <>
+                    <div className="lp-stack-sm">
+                      <span className="lp-soon">Coming soon</span>
+                      <h3>A named guest that takes notes for you</h3>
+                      <p className="lp-body">
+                        Can&rsquo;t install an extension? Send the Zeno notetaker. It joins as an
+                        honest, clearly named guest and records the meeting&rsquo;s audio.
+                      </p>
+                    </div>
+                    <ul className="lp-checks">
+                      <li>
+                        <Icon name="check" size={16} />
+                        Chosen per meeting, never a default
+                      </li>
+                      <li>
+                        <Icon name="check" size={16} />
+                        Audio only, same transcript and summary
+                      </li>
+                      <li>
+                        <Icon name="check" size={16} />
+                        Lands in the same library
+                      </li>
+                    </ul>
+                  </>
+                )}
+              </div>
+            </div>
+          </section>
+
+          <section className="lp-section lp-white">
+            <div className="lp-wrap lp-split">
+              <div className="lp-stack-sm">
+                <SectionHead
+                  kicker="Templates"
+                  title="The right shape for every kind of meeting."
+                />
+                <p className="lp-body">
+                  Pick a template and regenerate in a click. Need it formal? MoM writes third-person
+                  minutes of meeting with agenda, decisions and owners.
+                </p>
+                <GoLink auth={props} to={{ screen: 'settings' }}>
+                  Choose your default template <Icon name="chevron-right" size={14} />
+                </GoLink>
+              </div>
+              <ul className="lp-chips" aria-label="Templates">
+                {Object.values(TEMPLATE_LABEL).map((label, i) => (
+                  <li key={label} className={i === 0 ? 'on' : ''}>
+                    {label}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          </section>
+
+          <section id="lp-privacy" className="lp-section">
+            <div className="lp-wrap lp-stack">
+              <SectionHead kicker="Privacy" title="Private by design, in plain language." />
+              <div className="lp-cards lp-cards-4">
+                {PRIVACY.map((p) => (
+                  <article key={p.title} className="lp-card">
+                    <Icon name={p.icon} size={22} />
+                    <h3>{p.title}</h3>
+                    <p>{p.body}</p>
+                  </article>
+                ))}
+              </div>
+              <GoLink auth={props} to={{ screen: 'settings' }}>
+                Review your privacy settings <Icon name="chevron-right" size={14} />
+              </GoLink>
+            </div>
+          </section>
+
+          <section id="lp-faq" className="lp-section lp-white">
+            <div className="lp-wrap lp-faq">
+              <h2 className="lp-h2 lp-center">Questions</h2>
+              <div className="lp-faq-list">
+                {FAQ.map((f) => (
+                  <details key={f.q}>
+                    <summary>
+                      {f.q}
+                      <Icon name="chevron-down" size={18} />
+                    </summary>
+                    <p>{f.a}</p>
+                  </details>
+                ))}
+              </div>
+            </div>
+          </section>
+        </main>
+      </div>
+
+      <footer className="lp-end" aria-labelledby="lp-end-title">
+        <div className="lp-wrap lp-end-in">
+          <div className="lp-end-cta">
+            <h2 id="lp-end-title" className="lp-end-h">
+              Stop typing through your meetings.
+            </h2>
+            <svg
+              className="lp-end-line"
+              viewBox="0 0 240 90"
+              preserveAspectRatio="none"
+              aria-hidden="true"
+            >
+              <path d="M0 76 H96 C128 76 116 14 148 14 H240" />
+            </svg>
+            <div className="lp-end-side">
+              <p>Join your next Meet call, press Start, and read it here after.</p>
+              <div className="lp-ctas">{primary}</div>
             </div>
           </div>
-        </section>
 
-        <section className="lp-final-wrap">
-          <div className="lp-wrap lp-final">
-            <h2 className="lp-h2">Stop typing through your meetings.</h2>
-            <p className="lp-body">
-              Join your next Meet call, press Start, and read it here after.
-            </p>
-            <div className="lp-ctas">{primary}</div>
+          <nav className="lp-end-links" aria-label="Footer">
+            <div>
+              <p className="lp-end-label">On this page</p>
+              <ul>
+                {SECTIONS.map(([id, label]) => (
+                  <li key={id}>
+                    <button type="button" onClick={() => scrollToSection(id)}>
+                      {label}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </div>
+            <div>
+              <p className="lp-end-label">Your library</p>
+              <ul>
+                <li>
+                  <GoLink auth={props} to={{ screen: 'meetings' }}>
+                    Meetings
+                  </GoLink>
+                </li>
+                <li>
+                  <GoLink auth={props} to={{ screen: 'actions' }}>
+                    Action items
+                  </GoLink>
+                </li>
+                <li>
+                  <GoLink auth={props} to={{ screen: 'settings' }}>
+                    Settings
+                  </GoLink>
+                </li>
+              </ul>
+            </div>
+            <div>
+              <p className="lp-end-label">Languages</p>
+              <p className="lp-end-note">English, Hindi and Hinglish, even in the same sentence.</p>
+            </div>
+          </nav>
+
+          <div className="lp-end-meta">
+            <span>© 2026 {PRODUCT_NAME}</span>
+            <span>Bot-free meeting notes for Google Meet</span>
           </div>
-        </section>
-      </main>
-
-      <footer className="lp-wrap lp-foot">
-        <span className="lp-mark lp-mark-sm">
-          <WordmarkText />
-        </span>
-        <span className="meta">© 2026</span>
+        </div>
+        <p className="lp-end-mark" aria-hidden="true">
+          {PRODUCT_NAME}
+        </p>
       </footer>
     </div>
   );

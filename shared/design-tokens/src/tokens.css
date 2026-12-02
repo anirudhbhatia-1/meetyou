@@ -37,6 +37,12 @@
   --moonrise-to: #d6a4a4;
   --backdrop-from: #ecf0fc;
   --backdrop-to: #ead2d2;
+  --night: #14141c;
+  --night-ink: #f1f0f6;
+  --night-muted: #a3a2ad;
+  --night-line: #34353f;
+  --night-mark-from: #dae2f8;
+  --night-mark-to: #d6a4a4;
   --font-serif: "Newsreader", "Noto Serif Devanagari", Georgia, serif;
   --font-sans: "DM Sans", "Noto Sans Devanagari", system-ui, sans-serif;
   --radius-card: 16px;
@@ -98,6 +104,12 @@
   --moonrise-to: #4a2f35;
   --backdrop-from: #161925;
   --backdrop-to: #231a20;
+  --night: #0a0b0f;
+  --night-ink: #f1f0f6;
+  --night-muted: #a3a2ad;
+  --night-line: #2a2b33;
+  --night-mark-from: #dae2f8;
+  --night-mark-to: #d6a4a4;
   --glass-bg: rgba(29, 30, 38, 0.62);
   --glass-sheet-bg: rgba(29, 30, 38, 0.82);
   --glass-edge: rgba(255, 255, 255, 0.08);

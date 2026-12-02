@@ -50,6 +50,14 @@ export const lightColors = {
   /** Moonrise softened 50% toward white: the page backdrop behind cards. */
   backdropFrom: '#ecf0fc',
   backdropTo: '#ead2d2',
+  /** Night: the landing page's closing footer, dark in both appearances (DESIGN §5.1). */
+  night: '#14141c',
+  nightInk: '#f1f0f6',
+  nightMuted: '#a3a2ad',
+  nightLine: '#34353f',
+  /** Moonrise at full strength on night: the footer's giant wordmark and its focus ring. */
+  nightMarkFrom: '#dae2f8',
+  nightMarkTo: '#d6a4a4',
 } as const;
 
 export type ColorToken = keyof typeof lightColors;
@@ -89,6 +97,8 @@ export const darkColors: Record<ColorToken, string> = {
   moonriseTo: '#4a2f35',
   backdropFrom: '#161925',
   backdropTo: '#231a20',
+  night: '#0a0b0f',
+  nightLine: '#2a2b33',
 };
 
 export const fonts = {

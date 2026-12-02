@@ -157,6 +157,9 @@ Each journey follows PRD §8 and lists the screens involved.
 > `muted` `#585863`). Dark: deep blue to plum backdrop, `olive` `#e7b4bd` with dark text. The
 > recording ember and the amber/warn/danger signals keep their meanings. Values and contrast tests
 > live in `shared/design-tokens/src/tokens.ts`; the table below is the original reference.
+> **Night** (2026-12-02): the landing page's closing footer is dark in both appearances: `night`
+> `#14141c` (dark appearance `#0a0b0f`), `night-ink` `#f1f0f6`, `night-muted` `#a3a2ad`,
+> `night-line`, and full-strength Moonrise `night-mark-from/to` for its giant wordmark (§7.6).
 
 | Token | Hex | Use |
 |---|---|---|
@@ -327,6 +330,19 @@ where required." + link to a short explainer. **Continue** disabled until checke
 ### 7.5 Done
 "Join a Google Meet call and press Start." · 3-step illustration (join → Start → notes) ·
 **Close this tab**.
+
+### 7.6 Landing page closing footer (web root, 2026-12-02)
+Anirudh asked for an end like two reference sites (a curtain-reveal dark footer; a giant wordmark
+across the bottom). The page above is a sheet with 36 px rounded bottom corners (24 px under
+861 px) and a hairline edge; the footer (`night` tokens, §5.1) sits beneath it. Where the whole
+footer fits on screen (≥ 861 px wide and ≥ 760 px tall) it is `position: sticky; bottom: 0` under
+the sheet, so the sheet lifts off it as you scroll; elsewhere it is a normal block. Contents: the
+closing call to action ("Stop typing through your meetings." in Newsreader, a dashed connector,
+"Join your next Meet call, press Start, and read it here after." and the primary button, light on
+night); link columns (On this page, Your library, Languages); "© 2026 Zeno" and "Bot-free meeting
+notes for Google Meet"; then **Zeno** across the width in DM Sans 600 with Moonrise gradient fill
+(`min(27vw, 36vh, 400px)`, 30vw on phones, decorative and hidden from screen readers). No motion
+beyond scrolling; focus rings use `night-mark-to`.
 
 ---
 

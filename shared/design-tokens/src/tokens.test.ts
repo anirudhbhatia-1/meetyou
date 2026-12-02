@@ -31,6 +31,11 @@ const pairs: Pair[] = [
   ['muted', 'backdropFrom', 4.5, 'meta on the page backdrop'],
   ['olive', 'backdropTo', 4.5, 'links on the page backdrop'],
   ['oliveInk', 'oliveWash', 4.5, 'info banners'],
+  ['nightInk', 'night', 4.5, 'landing footer text'],
+  ['nightMuted', 'night', 4.5, 'landing footer meta'],
+  ['night', 'nightInk', 4.5, 'landing footer button label'],
+  ['nightMarkTo', 'night', 3, 'landing footer wordmark and focus ring'],
+  ['nightMarkFrom', 'night', 3, 'landing footer wordmark'],
 ];
 
 describe('contrast', () => {
