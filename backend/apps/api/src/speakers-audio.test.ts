@@ -6,7 +6,7 @@ import { createTestDb } from '@meetyou/db/testing';
 import { audioChunkBase, MemoryBucket, oggOpusFile, readOggOpusPackets } from '@meetyou/storage';
 
 import { buildApp } from './app.ts';
-import { AUDIO_SPANS_HEADER } from './routes/audio.ts';
+import { AUDIO_SPANS_HEADER, MAX_AUDIO_BYTES } from './routes/audio.ts';
 
 /** S4-09: speaker rename for the whole meeting, and audio playback with its time map. */
 describe('speakers and audio', () => {
@@ -209,5 +209,22 @@ describe('speakers and audio', () => {
       headers: auth(1),
     });
     expect(stranger.statusCode).toBe(404);
+  });
+
+  it('refuses a lane above the size cap before reading storage (S5-H5)', async () => {
+    await env.db.inWorkspace(people[0]?.workspaceId ?? '', (tx) =>
+      tx
+        .updateTable('audioAssets')
+        .set({ bytes: MAX_AUDIO_BYTES + 1 })
+        .where('meetingId', '=', meetingId)
+        .execute(),
+    );
+    const res = await app.inject({
+      method: 'GET',
+      url: `/v1/meetings/${meetingId}/audio?lane=them`,
+      headers: auth(),
+    });
+    expect(res.statusCode).toBe(413);
+    expect(res.json()).toMatchObject({ error: { code: 'audio_too_large' } });
   });
 });

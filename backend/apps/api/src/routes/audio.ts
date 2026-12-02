@@ -10,6 +10,12 @@ export interface AudioRoutesOptions {
   bucket?: ObjectBucket;
 }
 
+/**
+ * The lane is joined in memory (S5-H5): 24 kbps Opus is about 11 MB an hour, so this is roughly
+ * 11 hours of one lane. Larger recordings are refused instead of risking the API's memory.
+ */
+export const MAX_AUDIO_BYTES = 120 * 1024 * 1024;
+
 /** Spans travel in a header next to the bytes; base64url keeps the JSON header-safe. */
 export const AUDIO_SPANS_HEADER = 'x-audio-spans';
 
@@ -43,7 +49,7 @@ export const audioRoutes: FastifyPluginAsync<AudioRoutesOptions> = async (fastif
         tx
           .selectFrom('audioAssets as a')
           .innerJoin('meetings as m', 'm.id', 'a.meetingId')
-          .select('a.id')
+          .select(['a.id', 'a.bytes'])
           .where('a.meetingId', '=', meetingId)
           .where('a.lane', '=', lane.data)
           .where('m.deletedAt', 'is', null)
@@ -51,6 +57,14 @@ export const audioRoutes: FastifyPluginAsync<AudioRoutesOptions> = async (fastif
       );
       if (kept === undefined)
         throw new NotFoundError('no audio for this meeting', 'audio_unavailable');
+      if (Number(kept.bytes) > MAX_AUDIO_BYTES) {
+        throw new AppError(
+          413,
+          'audio_too_large',
+          'this recording is too long to play here',
+          false,
+        );
+      }
       if (options.bucket === undefined) {
         throw new AppError(503, 'audio_unconfigured', 'audio is not available here', true);
       }
