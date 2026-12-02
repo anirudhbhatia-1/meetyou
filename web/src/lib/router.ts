@@ -10,6 +10,8 @@ export type Route =
   | { screen: 'detail'; meetingId: string; tab: DetailTab }
   | { screen: 'actions' }
   | { screen: 'settings' }
+  /** Product landing page: shown signed out at `/`, and to signed-in users at `#/welcome`. */
+  | { screen: 'welcome' }
   /** S4-02 component catalogue (DESIGN §6, §24 review); development builds only. */
   | { screen: 'catalogue' };
 
@@ -36,6 +38,8 @@ export function parseRoute(hash: string): Route {
       return { screen: 'actions' };
     case 'settings':
       return { screen: 'settings' };
+    case 'welcome':
+      return { screen: 'welcome' };
     case 'catalogue':
       return { screen: 'catalogue' };
     default:
@@ -55,6 +59,8 @@ export function href(route: Route): string {
       return '#/action-items';
     case 'settings':
       return '#/settings';
+    case 'welcome':
+      return '#/welcome';
     case 'catalogue':
       return '#/catalogue';
   }

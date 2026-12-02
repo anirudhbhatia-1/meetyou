@@ -6,7 +6,7 @@ pointer to where the full detail lives — the linked document stays the source 
 
 | Field | Value |
 |---|---|
-| Last updated | 2026-12-02 (Anirudh, Claude Code, Stage 5 hardening S5-H1..H5, C1/C2, X2) |
+| Last updated | 2026-12-02 (Anirudh, Claude Code, product landing page; Stage 5 hardening S5-H1..H5, C1/C2, X2) |
 | Updated by | Anirudh (Codex) |
 | Repository | [anirudhbhatia-1/meetyou](https://github.com/anirudhbhatia-1/meetyou) — branches `main`, `anirudh`, `Gauravbro` |
 | Current stage | **Stage 4** complete in code; 2026-11-09 audit fixes landed; Stage-5 hardening planned (AUDIT §4); real Chrome/Meet checks pending (§7) |
@@ -205,6 +205,31 @@ Gaurav's S3-07..S3-11 — Gaurav should not start them).** **Stage 4 is complete
 ## 9. Session log
 
 Newest first. One entry per working session (either person).
+
+### 2026-12-02 — Anirudh (Claude Code) — Product landing page in the web app
+
+Anirudh asked for a landing page in the project's colours (layout inspired by Granola's site; the
+first draft is the Claude design canvas [Minutes landing page](https://claude.ai/artifact/PCBakubrGo2QDBCfdS6GQz)).
+- **Where it shows:** signed out, the site root (and `#/welcome`) now shows the landing page instead
+  of the sign-in card. Deep links such as `#/meetings/<id>` still show the sign-in card and return
+  there. Signed in, `#/welcome` shows it with "Open your library". New route `welcome` in
+  `web/src/lib/router.ts`.
+- **Links to what exists:** each feature card links to its screen (Meetings, Action items,
+  Settings for calendar, vocabulary, default template and privacy). Signed out, a link starts Google
+  sign-in and returns to that screen (`startSignIn` returnTo).
+- **Files:** `web/src/screens/Landing.tsx`, `landing.css` (tokens only, so Dark works),
+  `landing.test.ts`; `App.tsx` sign-in gate; `SignIn.tsx` exports `GoogleMark`.
+- **Honest gaps:** no Chrome Web Store listing yet, so there is no install button
+  (`CHROME_STORE_URL` is null with a TODO). The notetaker is marked "Coming soon". No pricing,
+  testimonials or numbers.
+- **Checks:** web typecheck, ESLint, Prettier, 26 Vitest tests and `vite build` pass. Checked in the
+  browser preview: signed-in `#/welcome` (desktop, phone width, Dark), in-page nav, notetaker
+  toggle, a feature link opening Action items; signed-out root and deep link with a temporary dummy
+  `config.json` (removed). Sign-in through Google from the landing page was not clicked through.
+- **Design note:** this page is new UI outside DESIGN.md; it uses only the design tokens. Add it to
+  DESIGN.md if it stays. Committed and pushed on 2026-12-02 (Anirudh's go-ahead).
+- **Spotted, not changed:** Settings → "Who processes your data" still says hosting is "Google
+  Cloud, Mumbai"; staging moved to Azure Central India (ADR-0012).
 
 ### 2026-12-02 — Anirudh (Claude Code) — Stage 5 hardening, TLS check, stuck meeting recovered
 

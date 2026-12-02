@@ -10,12 +10,13 @@ import { Banner, Button, SkeletonRows, ToastProvider } from '@meetyou/ui';
 import { Analytics, AnalyticsContext } from './lib/analytics.ts';
 import { ApiContext } from './lib/api-context.ts';
 import { useOnline } from './lib/online.ts';
-import { useRoute } from './lib/router.ts';
+import { parseRoute, useRoute } from './lib/router.ts';
 import { loadRuntimeConfig } from './lib/runtime-config.ts';
 import { useAsync } from './lib/useAsync.ts';
 import { ActionItems } from './screens/ActionItems.tsx';
 import { Catalogue } from './screens/Catalogue.tsx';
 import { Home } from './screens/Home.tsx';
+import { Landing } from './screens/Landing.tsx';
 import { MeetingDetail } from './screens/MeetingDetail.tsx';
 import { Meetings } from './screens/Meetings.tsx';
 import { Settings } from './screens/Settings.tsx';
@@ -38,6 +39,8 @@ export function App() {
   const [boot, setBoot] = useState<Boot>({ state: 'loading' });
   const [clientId, setClientId] = useState('');
   const [busy, setBusy] = useState(false);
+  // Re-render on hash changes, so signed out a deep link swaps the landing page for the sign-in card.
+  useRoute();
   const signedOut = useCallback(
     (id: string, failed = false) => setBoot({ state: 'signed-out', clientId: id, failed }),
     [],
@@ -122,18 +125,22 @@ export function App() {
     );
   }
   if (boot.state === 'signed-out') {
+    const signIn = (returnTo: string) => {
+      setBusy(true);
+      void auth.startSignIn(boot.clientId, returnTo).catch(() => {
+        setBusy(false);
+        signedOut(boot.clientId, true);
+      });
+    };
+    // The site root shows the landing page; a deep link (a shared meeting, Settings) keeps the
+    // short sign-in card and returns to where it pointed.
+    // Read the hash now: a failed sign-in resets the URL with replaceState, which fires no event.
+    const shown = parseRoute(window.location.hash);
+    if (shown.screen === 'home' || shown.screen === 'welcome') {
+      return <Landing signedIn={false} failed={boot.failed} busy={busy} onSignIn={signIn} />;
+    }
     return (
-      <SignIn
-        failed={boot.failed}
-        busy={busy}
-        onSignIn={() => {
-          setBusy(true);
-          void auth.startSignIn(boot.clientId, window.location.hash).catch(() => {
-            setBusy(false);
-            signedOut(boot.clientId, true);
-          });
-        }}
-      />
+      <SignIn failed={boot.failed} busy={busy} onSignIn={() => signIn(window.location.hash)} />
     );
   }
   return (
@@ -176,34 +183,38 @@ function Library({ api, onSignOut }: { api: LibraryApi; onSignOut: () => void })
     <ApiContext.Provider value={api}>
       <AnalyticsContext.Provider value={analytics}>
         <ToastProvider>
-          <div className="app">
-            <Sidebar route={route} openActions={open.data?.length ?? null} />
-            <main className="main">
-              {!online && (
-                // DESIGN §16 offline banner. Pages show what they already loaded; nothing is cached
-                // across reloads yet, so the text does not promise saved meetings.
-                <div className="offline-banner">
-                  <Banner tone="warning">
-                    You&rsquo;re offline. Showing what was already loaded; changes need a
-                    connection.
-                  </Banner>
-                </div>
-              )}
-              {route.screen === 'home' && <Home onActionsChanged={refreshCount} />}
-              {route.screen === 'meetings' && <Meetings />}
-              {route.screen === 'detail' && (
-                <MeetingDetail
-                  key={route.meetingId}
-                  meetingId={route.meetingId}
-                  tab={route.tab}
-                  onActionsChanged={refreshCount}
-                />
-              )}
-              {route.screen === 'actions' && <ActionItems onChanged={refreshCount} />}
-              {route.screen === 'settings' && <Settings onSignOut={onSignOut} />}
-              {route.screen === 'catalogue' && import.meta.env.DEV && <Catalogue />}
-            </main>
-          </div>
+          {route.screen === 'welcome' ? (
+            <Landing signedIn />
+          ) : (
+            <div className="app">
+              <Sidebar route={route} openActions={open.data?.length ?? null} />
+              <main className="main">
+                {!online && (
+                  // DESIGN §16 offline banner. Pages show what they already loaded; nothing is cached
+                  // across reloads yet, so the text does not promise saved meetings.
+                  <div className="offline-banner">
+                    <Banner tone="warning">
+                      You&rsquo;re offline. Showing what was already loaded; changes need a
+                      connection.
+                    </Banner>
+                  </div>
+                )}
+                {route.screen === 'home' && <Home onActionsChanged={refreshCount} />}
+                {route.screen === 'meetings' && <Meetings />}
+                {route.screen === 'detail' && (
+                  <MeetingDetail
+                    key={route.meetingId}
+                    meetingId={route.meetingId}
+                    tab={route.tab}
+                    onActionsChanged={refreshCount}
+                  />
+                )}
+                {route.screen === 'actions' && <ActionItems onChanged={refreshCount} />}
+                {route.screen === 'settings' && <Settings onSignOut={onSignOut} />}
+                {route.screen === 'catalogue' && import.meta.env.DEV && <Catalogue />}
+              </main>
+            </div>
+          )}
         </ToastProvider>
       </AnalyticsContext.Provider>
     </ApiContext.Provider>

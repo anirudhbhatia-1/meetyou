@@ -60,6 +60,7 @@ describe('router', () => {
       '#/meetings/mtg_1/ask',
       '#/action-items',
       '#/settings',
+      '#/welcome',
     ]) {
       expect(href(parseRoute(hash))).toBe(hash);
     }
