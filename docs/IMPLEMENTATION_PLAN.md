@@ -4,7 +4,7 @@
 |---|---|
 | Purpose | How the whole product gets built: stages, tasks, the approach for each task, owners, dependencies, and exit criteria |
 | Status | Stages 0–4 complete in code (S4 2026-11-09); 2026-11-09 audit fixes in [AUDIT-2026-11-09.md](AUDIT-2026-11-09.md); Stage-5 hardening listed there; **Stage B** (notetaker bot, ADR-0010) added 2026-11-16, starts with the SB-01 spike |
-| Last updated | 2026-11-16 (Stage B: notetaker bot, ADR-0010) |
+| Last updated | 2026-11-26 (Stage B Hostinger deployment plan, ADR-0014) |
 | Owners | **Anirudh** (works with Claude Code) · **Gaurav** (works with Google Antigravity) |
 | Related | [PRD.md](PRD.md) · [FEATURES.md](FEATURES.md) · [ARCHITECTURE.md](ARCHITECTURE.md) · [DESIGN.md](DESIGN.md) · [STT_BENCHMARK_PLAN.md](STT_BENCHMARK_PLAN.md) · [STT_PREFLIGHT.md](STT_PREFLIGHT.md) · [adr/](adr/README.md) · [AGENTS.md](../AGENTS.md) |
 
@@ -324,13 +324,8 @@ checklist passes · no mocks in the production build.
 
 ## Stage B — Notetaker bot (ADR-0010)
 
-**Goal:** besides the extension, a user can **send our own notetaker bot** to a Google Meet call and
-gets the same transcript and cited notes. The choice is per meeting (**Use the extension** /
-**Send notetaker**), never a default. The bot is ours and free (no paid vendor): a Chromium per
-live meeting on our Container Apps environment, joining as an honest named guest, running the
-extension's Meet adapter and capture code, audio only in the `them` lane. It is a **new capture
-adapter**: the gateway, pipeline, segment model and `shared/contracts` events and frames do not
-change (AGENTS §3 rules 1–2).
+**Goal.** On Home and Meetings, a signed-in user chooses **Use the extension** or **Send notetaker** for each Google Meet call. One named guest browser runs per meeting on Hostinger, streams audio on the `them` lane and produces a recording in the existing library. The detailed plan defines the website flow, proposed contracts, recovery rules, deployment steps and acceptance checks. [Hostinger implementation plan](HOSTINGER_BOT_PLAN.md) · [ADR-0014](adr/0014-hostinger-bot-runner.md)
+
 **When:** after the Stage 5 alpha (the bot reuses the alpha-tested capture code), in parallel with
 Stage 6. SB-01 can start earlier because it touches no product code. Whether the bot ships at the
 Stage 7 launch or later is Anirudh's call at the Stage B exit.
@@ -347,56 +342,44 @@ Markers: **[A]** needs Anirudh's decision · **[Meet]** needs a real Google Meet
 
 | ID | Task and approach | Owner | Depends on | Effort | Done when |
 |---|---|---|---|---|---|
-| SB-01 | **Bot spike** (throwaway code on a spike branch, not merged). A Chromium (headful under Xvfb) in a container on our Container Apps environment: (1) opens a Meet link, sets the guest name, turns camera and mic off, presses *Ask to join*; (2) detects lobby, admitted, denied, and "guests not allowed"; (3) captures the remote audio in the page (wrapped `RTCPeerConnection` tracks mixed in an `AudioContext`; PulseAudio as the fallback) into our 100 ms frames; (4) streams to the **staging gateway** with a dev stream token and gets a live transcript; (5) leaves on Stop, call ended, alone 2 min, and a time cap. Measures CPU, memory, start latency and egress per bot-hour at 2 vCPU / 4 GiB. Also checks: an empty `me` lane through the assembler, speaker resolution and summary; Container Apps Job replica timeout; core quota; unprivileged Xvfb and `/dev/shm`. **[Meet] [Dep]** (Playwright on the spike branch only) | Anirudh | ADR-0010 | 5 d | Go/no-go report in ADR-0010 §9.2 with numbers; Anirudh decides |
+| SB-01 | Test the named guest on the intended Hostinger IP. Stream admitted browser audio through the staging gateway with scoped credentials. Compare isolated PulseAudio capture with the extension reference. Check speaker attribution, resource use, failed admission and leave rules. **[Meet] [Dep]** | Anirudh | ADR-0010, ADR-0014 | 5 d | Anirudh records the evidence and go/no-go in ADR-0014 |
 
-**Go/no-go gate (end of SB-01).** **Go** only if all of these hold:
-1. **Honest guest join** from Container Apps egress is admitted in at least 9 of 10 attempts in
-   meetings that allow guests, with no CAPTCHA or block, and without hiding that it is a bot (no
-   fingerprint spoofing, no human-looking name).
-2. **Admission states** (lobby, admitted, denied, guests not allowed, lobby timeout) are detected
-   correctly every time.
-3. **Audio:** a 60-minute meeting streams with no gap longer than 1 s and a live Deepgram transcript
-   on staging; transcript quality is in line with the extension's `them` lane on the same call.
-4. **Leave:** the bot leaves within 30 s of Stop, call end, or being alone, and on removal by the
-   host.
-5. **Size and cost:** one bot fits in ≤ 2 vCPU / 4 GiB (or ≤ 4 vCPU / 8 GiB if Anirudh accepts
-   about $0.43 per bot-hour of compute), and the subscription quota allows at least 2 concurrent
-   bots.
-6. **No core change:** the gateway and pipeline accept a `them`-only session, or need only a small
-   empty-lane fix in a consumer, not a contract change.
+**Go/no-go gate.** Require all of the following.
 
-**No-go:** stop Stage B. Anirudh decides between (a) the documented fallback, **Recall.ai** behind
-the same adapter boundary (paid, about $0.50 per bot-hour; amends ADR-0010 and adds a sub-processor),
-or (b) dropping the bot. **[A]** A partial result (for example, guest joins work but capture needs
-PulseAudio) is a go with the fallback approach written into ADR-0010.
+1. At least nine of ten authorized guest joins from the intended Hostinger IP succeed in calls that permit guests. Identify lobby, admission, denial, guest restrictions and timeout separately.
+2. A 60-minute call produces a live transcript comparable to the extension, cited notes and no unexplained audio gaps longer than one second.
+3. The bot exits within 30 seconds of Stop, removal, meeting end or expiration of the two-minute alone timer.
+4. Two simultaneous scripted meetings have isolated audio, adequate host headroom and measured per-hour cost. Anirudh reviews the monthly VPS cost at expected utilization and sets the initial slot limit.
+5. The existing capture events and audio frame protocol support an empty `me` lane. Assert that the requester can be absent without being named as a speaker.
+
+Record a corrected capture method or host size and repeat failed checks. A failed gate pauses the build. Anirudh can drop the bot or revisit the paid fallback in ADR-0010 under a separate decision.
 
 ### B.2 Build (after a go)
 
 | ID | Task and approach | Owner | Depends on | Effort | Done when |
 |---|---|---|---|---|---|
 | SB-02 | **Shared Meet adapter package:** move the parts of `extension/src/adapters/meet/` the bot needs (selectors, detector, metadata, participants, speaker and caption signals, chat) into a workspace package both the extension and the bot import. No behaviour change in the extension; the core never imports it (adapter-only) | Gaurav | SB-01 go | 3 d | Extension tests pass unchanged; bot imports the package |
-| SB-03 | **Shared capture package:** move the PCM worklet, PCM framer, WebCodecs Opus encoder and stream client (acks, replay, `hello.resumeFrom`) out of `extension/src/offscreen/` so a page script in the bot can run them; the bot supplies a mixed remote-audio source instead of `tabCapture` | Anirudh | SB-01 go | 3 d | Extension tests pass unchanged; a bot test streams frames to a local gateway |
+| SB-03 | Extract reusable stream, replay and frame-store interfaces. Keep browser capture and device access in the extension. Implement the runner transport and test a synthetic remote-only stream. | Anirudh | SB-01 go | 3 d | Extension tests pass unchanged; a bot test streams frames to a local gateway |
 | SB-04 | **Contracts:** REST DTOs in `shared/contracts` for bot sessions (create request with `meetingUrl`, `title?`; status enum *requested · launching · waiting_admission · recording · leaving · ended · not_admitted · guests_not_allowed · failed*; leave reasons). `capture_source` (`extension` \| `bot`) on meeting DTOs. **No change to capture events or audio frames** | Anirudh | SB-01 go | 1 d | Schemas + tests merged; both approvals (§1.2) |
-| SB-05 | **Data:** migration adding `sessions.capture_source`, a `bot_runs` table (`workspace_id`, RLS, status, requested/admitted/left timestamps, leave reason, bot compute seconds) and bot minutes in usage records (AGENTS §3 rule 10). No meeting URL or names in logs **[Schema]** | Anirudh | SB-04 | 1.5 d | Migration + tenancy tests pass on staging |
-| SB-06 | **Bot adapter:** inside the bot, translate the shared Meet adapter's signals into normalized events (`session.started` with `platform: 'google_meet'`, `participant.joined/left`, `speaker.active`, optional `caption.observed`, `consent.notice`, `session.ended`) and the capture package's frames, all audio on the `them` lane (`resumeFrom.me = -1`, no `mic.mute_changed`). Exchanges a single-use launch token for a stream token (ADR-0004 pattern) | Anirudh | SB-02, SB-03, SB-04 | 3 d | Replay test: a recorded synthetic bot session through the gateway produces segments with speaker names |
+| SB-05 | Add `meetings.capture_source` with an extension default and a workspace-scoped `bot_runs` table with owner, idempotency key, nullable meeting link, lease and usage. Test RLS and concurrent claims. **[Schema]** | Anirudh | SB-04 | 1.5 d | Migration + tenancy tests pass on staging |
+| SB-06 | Map the shared Meet adapter to normalized roster and active-speaker events, skip the bot tile, send audio on `them`, and end with the gateway control message. Exchange a launch ticket for run-scoped credentials and a fresh single-use token per connection. | Anirudh | SB-02, SB-03, SB-04 | 3 d | Replay test: a recorded synthetic bot session through the gateway produces segments with speaker names |
 | SB-07 | **Bot runner app** (`backend/apps/bot`): browser lifecycle, join state machine (from SB-01), lobby timeout 10 min, leave rules (Stop, call ended, alone 2 min, removed by host, 3 h cap), crash and disconnect handling, status reports to the API, content-free logs. Image: Chromium, Xvfb, fonts, non-root user **[Dep]** (Playwright or `playwright-core`) | Anirudh | SB-06 | 5 d | Unit tests for the state machine; joins a real meeting from a local container **[Meet]** |
-| SB-08 | **Launch orchestration:** `bot.launch` and `bot.stop` jobs in the worker (graphile-worker, ADR-0005): start a Container Apps Job execution through the Azure management API with the managed identity, pass only the bot-run ID and launch token, retry once, time out a run stuck in *launching* after 2 min; status from the runner updates `bot_runs` | Anirudh | SB-05, SB-07 | 2 d | A run goes requested → recording → ended on staging; a killed runner ends as `failed` |
-| SB-09 | **Azure hosting:** Container Apps **Job** `bot` in `infra/azure` (manual trigger, one execution per live meeting, 2 vCPU / 4 GiB from SB-01, replica timeout ≈ 3.5 h), image in our Container Registry, role assignment so the worker can start executions. **Cost guard:** a global concurrent-bot limit (start: 2), per-user one live bot, per-workspace daily bot-hours cap, a `BOT_ENABLED` kill switch, and an Azure budget alert on the subscription. Note: Azure for Students is for non-commercial use; real customers need a paid subscription **[A]** | Gaurav | SB-01 go | 3 d | `terraform apply` creates the job; limits enforced in a test; budget alert fires in a dry run |
-| SB-10 | **API endpoints:** `POST /v1/bot-sessions` (`meetingUrl` must match `https://meet.google.com/abc-defg-hij` after normalising; anything else is rejected, so the bot only ever opens Meet), `GET /v1/bot-sessions/{id}` (status for the UI), `POST /v1/bot-sessions/{id}/leave`. Requires sign-in and the consent acknowledgement (FR-ONB-06); enforces the SB-09 limits; creates the meeting and session (`capture_source = 'bot'`) and enqueues `bot.launch`; meeting cost includes bot compute minutes | Gaurav | SB-04, SB-05, SB-08 | 3 d | Endpoint tests incl. bad links, limits, other-workspace access; works with the web UI on staging |
-| SB-11 | **Consent:** bot display name "{First name}'s notetaker (Minutes)" (final wording in DESIGN), camera off, mic muted; join chat message behind its own flag `BOT_JOIN_MESSAGE_ENABLED` **[A]** (whether it posts while `MEET_CHAT_NOTICE_ENABLED` is off); a `consent.notice` event per run so the consent log works when it is turned back on; onboarding and privacy-policy text mention the notetaker | Anirudh (product, code) / Gaurav (legal drafts) | SB-07 | 1.5 d | Name and message seen in a real call **[Meet]**; legal drafts updated |
-| SB-12 | **DESIGN.md:** a "Record a meeting" choice (**Use the extension** / **Send notetaker**) on Home and Meetings with the Meet-link field; bot status states on the meeting page (*Joining · Waiting to be let in · Recording · Processing · Ready*; errors *Not let in · This meeting doesn't allow guests · Couldn't join*) with a Stop button; "Recorded by notetaker" / "Recorded in Chrome" badge; "No video for notetaker recordings"; side panel option; all strings. Design source rule: DESIGN.md + the design artifact only (AGENTS §2) **[A]** (wording) | Anirudh | SB-01 go | 2 d | DESIGN.md section merged before SB-13/SB-14 start |
-| SB-13 | **Web UI:** the "Record a meeting" choice and link field, bot status on the meeting page (polls `GET /v1/bot-sessions/{id}`), Stop, badges, error and empty states, dark mode; against the mock API first, then real endpoints | Anirudh | SB-12, SB-10 (mock first) | 4 d | All DESIGN states built; a11y checks pass; works on staging |
-| SB-14 | **Extension option:** in the side panel's Ready state (DESIGN §8.5) and the Meet prompt (§8.2), "Send notetaker instead" calls the API with the current meeting link and does not start tab capture; the panel then shows the bot status and a link to the meeting page | Anirudh | SB-12, SB-10 | 2 d | Works in Chrome on a real call **[Meet]**; extension recording unaffected |
+| SB-08 | Implement the Hostinger supervisor claim, heartbeat, Stop and crash reconciliation against the SB-04 contracts. Fence stale writers, recover available audio and finalize once. Coordinate internal routes with SB-10. | Anirudh | SB-05, SB-07 | 2 d | A run goes requested → recording → ended on staging; a killed runner ends as `failed` |
+| SB-09 | Provision Hostinger, private per-run audio devices and a pinned image. Implement drain, rollback, host monitoring, secret rotation and a measured slot limit. Configure the bot kill switch and workspace caps with SB-10. **[A]** | Gaurav | SB-01 go | 3 d | One staging call and a drain/rollback drill pass on the target host |
+| SB-10 | Implement authenticated owner create/status/list/leave and internal claim/report/token routes with durable idempotency, quotas and owner checks. Create the meeting exactly once on admission. Coordinate with SB-08 on lease semantics. | Gaurav | SB-04, SB-05 | 3 d | API tests cover duplicate starts, quota, bad links, refusals, cross-workspace access and admission/Stop races |
+| SB-11 | Finalize the visible guest name, camera/mic off, onboarding disclosure and Hostinger processing notice. Agree whether the bot sends a join message while Meet chat notices are paused. Respect consent flags. **[A]** | Anirudh (product, code) / Gaurav (legal drafts) | SB-07 | 1.5 d | Approved name and disclosure verified in a consented call; privacy drafts updated |
+| SB-12 | Specify both choices on Home and Meetings, the pending-run page, Cancel/Stop, recovery and error copy, recording source badges, audio-only playback and extension affordances in DESIGN.md. **[A]** | Anirudh | SB-01 go | 2 d | DESIGN.md section merged before SB-13/SB-14 start |
+| SB-13 | Build the signed-in chooser, extension instructions, bot request form and reloadable status route. Navigate to the existing meeting detail once admitted. Wire owner status, Stop, active-run recovery, empty and error states with mock and real API clients. | Anirudh | SB-12, SB-10 (mock first) | 4 d | All DESIGN states built; a11y checks pass; works on staging |
+| SB-14 | Add “Send notetaker instead” to the Ready side panel and Meet prompt. Use the current link, open pending status, and keep the normal extension capture gesture. Handle an already active capture. | Anirudh | SB-12, SB-10 | 2 d | Works in Chrome on a real call **[Meet]**; extension recording unaffected |
 | SB-15 | **Tests:** unit (join state machine, link validation, limits, status transitions), contract tests for the DTOs, a synthetic replay of a bot session through gateway → segments → summary (no real meeting data), tenancy tests for `bot_runs`; all in `pnpm check` | Anirudh / Gaurav (each for own tasks) | SB-06..SB-10 | 3 d | CI green; coverage of the gate's states |
-| SB-16 | **Staging checks (manual checklist)** **[Meet]**: guest admitted; not admitted (lobby timeout); meeting that blocks guests; host removes the bot; Stop from the web and the side panel; 60-minute call; two bots at once; Hinglish speakers with correct names; notes generated; cost per bot-hour (compute + STT) measured against ADR-0010 §5 | Anirudh | SB-13, SB-14, SB-09 | 2 d | Checklist signed off by both; numbers recorded in ADR-0010 |
+| SB-16 | Run the Hostinger staging matrix including guest policies, removal, Stop from both clients, 60-minute Hinglish, two isolated meetings, requester absent, cited notes, measured cost, host failure and recovery. **[Meet]** | Anirudh | SB-13, SB-14, SB-09 | 2 d | Both developers sign off the evidence in ADR-0014 |
 | SB-17 | **Canary:** a scheduled run that joins a test meeting and checks the join flow still works after Meet or Chromium changes; alerts on failure. Whether a test meeting can admit the bot without a person (Meet access settings) is **[Verify]**; if not, the canary checks only up to the lobby | Gaurav | SB-09, SB-07 | 2 d | Canary runs daily; a broken selector raises an alert |
-| SB-18 | **Docs:** ARCHITECTURE (bot container and flow in §3/§24, driver §1), PRD FR-BOT requirements, FEATURES C7, STAGING_SETUP (bot job), selector-change runbook shared with the extension, HANDOFF | Anirudh / Gaurav (STAGING_SETUP) | SB-16 | 1.5 d | Docs match what shipped |
+| SB-18 | Update ARCHITECTURE, PRD, FEATURES, HANDOFF and STAGING_SETUP with the shipped flow and Hostinger operating steps. Include selector repair, host patching, drain, rollback and interrupted recording recovery. | Anirudh / Gaurav (STAGING_SETUP) | SB-16 | 1.5 d | Docs match what shipped |
 
 **Exit criteria:** a signed-in user can choose per meeting between the extension and the notetaker
 · the bot joins as a named guest, records, and leaves on every rule in SB-07 · notes with speaker
 names arrive like extension recordings · every failure state is visible in the web app · the cost
-guard and kill switch work · no change to the gateway, pipeline, capture events or audio frames
-beyond an empty-lane fix · SB-16 checklist signed off · Anirudh decides whether the bot ships at
+guard and kill switch work · existing extension flows, normalized capture events and audio frames pass regression tests · SB-16 checklist signed off · Anirudh decides whether the bot ships at
 launch **[A]**.
 
 ---
@@ -510,7 +493,7 @@ beta data; ADRs listed must be accepted first.
 | Gaurav → Anirudh | Consent chat notice in Meet (S4-07) | S4-05 | Copy-to-clipboard fallback |
 | Gaurav → Anirudh | Shared Meet adapter package (SB-02) | SB-06 | The extension's adapter imported by path in the spike |
 | Anirudh → Gaurav | Bot-session DTOs and `bot_runs` schema (SB-04, SB-05) | SB-10 | — |
-| Gaurav → Anirudh | Bot-session endpoints (SB-10) and bot job infra (SB-09) | SB-13, SB-14, SB-16 | Mock API (S4-01) |
+| Gaurav → Anirudh | Bot-session endpoints (SB-10) and Hostinger runner infrastructure (SB-09) | SB-13, SB-14, SB-16 | Mock API (S4-01) |
 | Gaurav → Anirudh | Benchmark recordings, references (clips 1–10), batch results | S0-08, S0-09 | — |
 
 ---

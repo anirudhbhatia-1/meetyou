@@ -7,6 +7,8 @@
 | Changes | AGENTS §2 out-of-scope item "Cloud meeting bots in Phase 1"; FEATURES C7 "Buy first"; ARCHITECTURE §1 "The backend never joins meetings in Phase 1" and §24.2; IMPLEMENTATION_PLAN S9-01 (see §8) |
 | Related | [ADR-0001](0001-stt-provider.md) (Deepgram) · [ADR-0003](0003-audio-transport-format.md) (Opus frames) · [ADR-0004](0004-auth-and-token-model.md) (tokens) · [ADR-0005](0005-job-queue-and-outbox.md) (queue) · [ADR-0011](0011-video-screen-recording.md) (video) · [ADR-0012](0012-azure-hosting.md) (Azure) · FEATURES C7 · PRD §3.3 |
 
+> **2026-11-26 hosting update.** [ADR-0014](0014-hostinger-bot-runner.md) supersedes the Azure Job proposal and its compute estimates. Use the [Hostinger plan](../HOSTINGER_BOT_PLAN.md) for SB-01 and current implementation details.
+
 > Facts were read on the vendors' and Google's own pages on 2026-11-16 (§10). Anything marked
 > **[Verify]** comes from a secondary source, could not be confirmed, or is our estimate, and must
 > be checked before or during the first build. Prices are list prices in USD on that date.

@@ -350,6 +350,8 @@ Work like a careful senior engineer pairing with the developer.
   the self-scheduling `calendar.sync` job; push later. Google verification needed before public
   users; Testing-mode grants expire every 7 days.
 
+- **2026-11-26 — Notetaker hosting (Anirudh):** Hostinger VPS is the target for the guest-bot containers. The existing API, gateway and worker serve both capture methods. Run SB-01 on the intended host before building the production path. [ADR-0014](docs/adr/0014-hostinger-bot-runner.md) · [Implementation plan](docs/HOSTINGER_BOT_PLAN.md)
+
 - **2026-11-27 — Signed-in SB-01 trial (Anirudh):** the Phase 1 signed-in bot exclusion has one exception for a consented Hostinger trial using a dedicated, explicitly invited Google account. [ADR-0010 §3.4](docs/adr/0010-meeting-bot.md#34-scope-of-the-signed-in-trial-2026-11-27)
 
 ### Open (do not assume an answer)
