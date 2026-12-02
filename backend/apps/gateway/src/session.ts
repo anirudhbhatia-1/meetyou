@@ -109,6 +109,8 @@ export class StreamSession {
   #ended = false;
   /** True while (or after) #end runs; makes `control end` idempotent. */
   #ending = false;
+  /** Lanes whose audio asset this copy already announced (first durable chunk, S5-H3). */
+  readonly #audioStarted: Record<Lane, boolean> = { me: false, them: false };
   /** A chunk write failed: later chunks of the lane are not written or acked until a new hello. */
   readonly #writeFailed: Record<Lane, boolean> = { me: false, them: false };
   #idleTimer: ReturnType<typeof setTimeout> | null = null;
@@ -239,7 +241,8 @@ export class StreamSession {
       if (this.#socket === socket) {
         this.#socket = null;
         log('stream.disconnected', { sessionId: this.sessionId });
-        void this.#saveUsage();
+        // An ended session saved its final usage in #end; saving again would add it twice (S5-H3).
+        if (!this.#ended) void this.#saveUsage();
         // A client that never comes back must not keep provider sockets (and their keep-alives)
         // open forever; the session itself stays so a late reconnect still resumes (§5.3).
         if (!this.#ended) {
@@ -437,6 +440,13 @@ export class StreamSession {
         return;
       }
       lanes[lane].committed(lastSeq);
+      if (!this.#audioStarted[lane]) {
+        this.#audioStarted[lane] = true;
+        this.#toSink(
+          'audio',
+          (t) => this.#sink.audioStarted?.(t, lane, codec) ?? Promise.resolve(),
+        );
+      }
       // Acknowledged only after the durable write (§5.3), so acknowledged = safe.
       const socket = this.#socket;
       if (socket !== null) this.#send(socket, { type: 'ack', lane, upToSeq: lastSeq });
@@ -582,6 +592,26 @@ export class StreamSession {
     );
   }
 
+  /**
+   * Graceful gateway shutdown (S5-H3): chunk writes in flight finish (their frames were acked or
+   * are about to be), the client is told to reconnect (another instance takes over from durable
+   * state), provider finals are flushed into segments, and this copy's usage is saved.
+   */
+  async drain(): Promise<void> {
+    if (this.#idleTimer !== null) clearTimeout(this.#idleTimer);
+    this.#idleTimer = null;
+    await Promise.all(LANES.map((l) => this.#writes[l]));
+    const socket = this.#socket;
+    this.#socket = null;
+    if (socket !== null) {
+      this.#send(socket, { type: 'error', code: 'server_restarting', retryable: true });
+      socket.close(1012, 'server_restarting');
+    }
+    await this.#closeStt();
+    if (!this.#ended && !this.#fenced) await this.#saveUsage();
+    await this.#sinkWrites;
+  }
+
   /** Gateway shutdown: drop timers and provider sockets. */
   async shutdown(): Promise<void> {
     if (this.#idleTimer !== null) clearTimeout(this.#idleTimer);
@@ -597,12 +627,17 @@ export class StreamSession {
   }
 
   get #target(): SessionTarget {
-    return { workspaceId: this.workspaceId, sessionId: this.sessionId, meetingId: this.meetingId };
+    return {
+      workspaceId: this.workspaceId,
+      sessionId: this.sessionId,
+      meetingId: this.meetingId,
+      epoch: this.epoch,
+    };
   }
 
   /** Queues a sink write after the earlier ones; failures are logged by kind, never retried here. */
   #toSink(
-    kind: 'segments' | 'usage' | 'ended' | 'video' | 'speakers',
+    kind: 'segments' | 'usage' | 'ended' | 'video' | 'speakers' | 'audio',
     write: (target: SessionTarget) => Promise<void>,
   ): void {
     if (this.#fenced) return;

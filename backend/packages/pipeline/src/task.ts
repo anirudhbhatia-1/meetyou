@@ -164,12 +164,14 @@ export function summarizeTask(deps: {
         (error instanceof LlmHttpError && !error.retryable);
       if (!final) throw error; // the queue retries outages with backoff
       await deps.db.inWorkspace(workspaceId, async (tx) => {
+        const spent = error instanceof GenerationFailedError ? error.counters : null;
         await storeFailedSummary(tx, {
           workspaceId,
           meetingId,
           template,
           language: meeting.summaryLanguage,
-          model: deps.llm?.model ?? 'unknown',
+          model: spent?.model ?? deps.llm?.model ?? 'unknown',
+          ...(spent !== null ? { usage: spent.usage } : {}),
         });
         await settle(tx, 'failed');
       });

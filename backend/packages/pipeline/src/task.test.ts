@@ -187,6 +187,19 @@ describe('meeting.summarize', () => {
     expect(r.summaries).toMatchObject([{ status: 'failed', accepted: false }]);
   });
 
+  it('records the tokens of a run whose output stayed invalid (S5-H3)', async () => {
+    const { meetingId } = await recorded(['Kuch baat hui.']);
+    // Valid JSON that never matches the schema: both attempts are billed, nothing is stored.
+    const task = summarizeTask({ db: env.db, llm: llm(() => ({}) as SummaryOutput) });
+    await task.handle({ workspaceId, meetingId, reason: 'session_end' }, helpers);
+    const r = await row(meetingId);
+    expect(r.meeting.status).toBe('failed');
+    expect(r.summaries).toMatchObject([{ status: 'failed' }]);
+    expect(r.usage).toEqual([
+      { llmModel: 'fake-model-001', inputTokens: 2000, outputTokens: 1000 },
+    ]);
+  });
+
   it('leaves readable notes alone when the batch re-summary fails or finds no speech', async () => {
     const { meetingId } = await recorded(['Kuch baat hui.']);
     await env.db.inWorkspace(workspaceId, (tx) =>

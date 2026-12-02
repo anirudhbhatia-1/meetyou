@@ -183,7 +183,7 @@ describe('summarize (S3-01)', () => {
   it('stops at once on a refusal, and lets HTTP errors through for the queue to retry', async () => {
     await expect(
       summarize(standupInput(), fakeLlm([new LlmRefusedError('SAFETY')])),
-    ).rejects.toEqual(new GenerationFailedError('refused'));
+    ).rejects.toSatisfy((e) => e instanceof GenerationFailedError && e.reason === 'refused');
     await expect(
       summarize(standupInput(), fakeLlm([new LlmHttpError(503)])),
     ).rejects.toBeInstanceOf(LlmHttpError);

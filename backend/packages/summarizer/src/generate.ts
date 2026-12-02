@@ -11,11 +11,14 @@ export type GenerationFailure = 'no_transcript' | 'too_long' | 'invalid_output' 
 /** A summary or answer that retrying now cannot produce; the caller fails visibly. */
 export class GenerationFailedError extends Error {
   readonly reason: GenerationFailure;
+  /** The calls already made: billed even though nothing usable came back (S5-H3). */
+  readonly counters: GenerationCounters | null;
 
-  constructor(reason: GenerationFailure) {
+  constructor(reason: GenerationFailure, counters: GenerationCounters | null = null) {
     super(`generation failed: ${reason}`);
     this.name = 'GenerationFailedError';
     this.reason = reason;
+    this.counters = counters;
   }
 }
 
@@ -96,7 +99,7 @@ export async function generateValidated<T>(
         ...parsed.error.issues.slice(0, 5).map((i) => `${i.path.join('.')}:${i.code}`),
       );
     } catch (error) {
-      if (error instanceof LlmRefusedError) throw new GenerationFailedError('refused');
+      if (error instanceof LlmRefusedError) throw new GenerationFailedError('refused', counters);
       if (!(error instanceof LlmOutputError)) throw error;
       counters.retryReasons.push(`output:${error.reason}`);
       feedback =
@@ -105,5 +108,5 @@ export async function generateValidated<T>(
           : '- The answer was not a JSON object matching the schema.';
     }
   }
-  throw new GenerationFailedError('invalid_output');
+  throw new GenerationFailedError('invalid_output', counters);
 }

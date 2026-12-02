@@ -133,15 +133,24 @@ export async function storeSummary(
   return { summaryId, version };
 }
 
-/** A run that produced nothing usable: recorded as a failed version, so the UI can say so. */
+/**
+ * A run that produced nothing usable: recorded as a failed version, so the UI can say so. Tokens
+ * the failed calls used are still billed, so they get a usage row like a stored version (S5-H3).
+ */
 export async function storeFailedSummary(
   tx: WorkspaceTx,
-  input: Pick<StoreSummaryInput, 'workspaceId' | 'meetingId' | 'template' | 'language' | 'model'>,
+  input: Pick<
+    StoreSummaryInput,
+    'workspaceId' | 'meetingId' | 'template' | 'language' | 'model'
+  > & {
+    usage?: StoreSummaryInput['usage'];
+  },
 ): Promise<void> {
+  const summaryId = `sum_${newUlid()}`;
   await tx
     .insertInto('summaries')
     .values({
-      id: `sum_${newUlid()}`,
+      id: summaryId,
       workspaceId: input.workspaceId,
       meetingId: input.meetingId,
       version: await nextVersion(tx, input.meetingId),
@@ -151,6 +160,22 @@ export async function storeFailedSummary(
       status: 'failed',
       overview: null,
       accepted: false,
+    })
+    .execute();
+  const usage = input.usage;
+  if (usage === undefined || usage.inputTokens + usage.outputTokens + usage.thinkingTokens === 0) {
+    return;
+  }
+  await tx
+    .insertInto('usageRecords')
+    .values({
+      id: `use_sum_${summaryId}`,
+      workspaceId: input.workspaceId,
+      meetingId: input.meetingId,
+      sttProvider: null,
+      llmModel: input.model,
+      inputTokens: usage.inputTokens,
+      outputTokens: usage.outputTokens + usage.thinkingTokens,
     })
     .execute();
 }

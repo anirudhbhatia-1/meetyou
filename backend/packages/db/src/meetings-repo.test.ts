@@ -9,7 +9,7 @@ import {
   meetingForSession,
   realtimeUsageId,
   storeSegments,
-  upsertRealtimeUsage,
+  addRealtimeUsage,
   upsertVideoAsset,
 } from './meetings-repo.ts';
 import { createTestDb } from './testing.ts';
@@ -129,7 +129,7 @@ describe('realtime-path writes (S2-04, S2-05, S2-07, S2-14)', () => {
     expect(row).toEqual({ status: 'processing', endedAt: first, processingStep: 'finalizing' });
   });
 
-  it('keeps one realtime usage row per meeting, updated as counts grow', async () => {
+  it('keeps one realtime usage row per meeting and adds each save to it', async () => {
     const ws = await workspace();
     const { meetingId } = await meeting(ws);
     const base = {
@@ -141,9 +141,9 @@ describe('realtime-path writes (S2-04, S2-05, S2-07, S2-14)', () => {
       storageBytes: 1000,
       estimatedCostUsd: 0.0035,
     };
-    await env.db.inWorkspace(ws, (tx) => upsertRealtimeUsage(tx, base));
+    await env.db.inWorkspace(ws, (tx) => addRealtimeUsage(tx, base));
     await env.db.inWorkspace(ws, (tx) =>
-      upsertRealtimeUsage(tx, { ...base, sttSecondsMe: 60, storageBytes: 5000 }),
+      addRealtimeUsage(tx, { ...base, sttSecondsMe: 60, storageBytes: 5000 }),
     );
     const rows = await env.db.inWorkspace(ws, (tx) =>
       tx
@@ -151,13 +151,14 @@ describe('realtime-path writes (S2-04, S2-05, S2-07, S2-14)', () => {
         .select(['id', 'sttSecondsMe', 'sttSecondsThem', 'storageBytes', 'estimatedCostUsd'])
         .execute(),
     );
+    // Each save adds its growth (two gateway instances after a failover, S5-H3).
     expect(rows).toEqual([
       {
         id: realtimeUsageId(meetingId),
-        sttSecondsMe: '60.000',
-        sttSecondsThem: '12.500',
-        storageBytes: 5000,
-        estimatedCostUsd: '0.003500',
+        sttSecondsMe: '70.000',
+        sttSecondsThem: '25.000',
+        storageBytes: 6000,
+        estimatedCostUsd: '0.007000',
       },
     ]);
   });

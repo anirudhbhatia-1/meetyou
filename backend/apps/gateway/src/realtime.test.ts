@@ -388,7 +388,14 @@ describe('gateway failover keeps live names in the keyterms', () => {
           meetParticipantNames(tx, meetingId),
         );
         expect(names).toEqual(['Neha']);
-      });
+      }, 5_000);
+      // The audio asset exists from the first durable chunk, before any usage save (S5-H3).
+      await vi.waitFor(async () => {
+        const assets = await env.db.inWorkspace(workspaceId, (tx) =>
+          tx.selectFrom('audioAssets').select('lane').where('meetingId', '=', meetingId).execute(),
+        );
+        expect(assets).toEqual([{ lane: 'them' }]);
+      }, 5_000);
 
       // Instance A dies; B takes the session over and opens new STT streams.
       await gateways.shift()?.close();
@@ -402,10 +409,21 @@ describe('gateway failover keeps live names in the keyterms', () => {
       await second.until(() => second.ack('them') === 199);
       expect(opened[0]).toEqual(['Minutes', 'Neha']);
       second.socket.close();
+      // Each instance adds its own part: A on its graceful drain, B on disconnect (S5-H3).
+      await vi.waitFor(async () => {
+        const usage = await env.db.inWorkspace(workspaceId, (tx) =>
+          tx
+            .selectFrom('usageRecords')
+            .select('sttSecondsThem')
+            .where('meetingId', '=', meetingId)
+            .execute(),
+        );
+        expect(usage).toEqual([{ sttSecondsThem: '20.000' }]);
+      }, 5_000);
     } finally {
       await env.close();
     }
-  });
+  }, 15_000);
 });
 
 describe('STT outage handling (S2-04, ARCHITECTURE §6.3)', () => {

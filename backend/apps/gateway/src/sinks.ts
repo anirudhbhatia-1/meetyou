@@ -1,10 +1,11 @@
-import { newUlid, type Segment } from '@meetyou/contracts';
+import { newUlid, type Lane, type Segment } from '@meetyou/contracts';
 import {
+  addRealtimeUsage,
   endMeeting,
   storeSegments,
-  upsertRealtimeUsage,
   upsertVideoAsset,
   type Db,
+  type WorkspaceTx,
 } from '@meetyou/db';
 
 import { summarizeJob, summarizeJobKey } from '@meetyou/pipeline';
@@ -12,6 +13,7 @@ import { enqueue } from '@meetyou/queue';
 import { audioPrefix } from '@meetyou/storage';
 import { traced } from '@meetyou/tracing';
 import { videoFinalizeJob, videoFinalizeJobKey } from '@meetyou/video';
+import { sql } from 'kysely';
 
 import type { ChunkStore, VideoPartInfo } from './chunk-store.ts';
 import type { SessionUsage } from './usage.ts';
@@ -21,6 +23,8 @@ export interface SessionTarget {
   workspaceId: string;
   sessionId: string;
   meetingId: string;
+  /** Registry epoch of the copy writing (S5-H1); usage deltas are kept per copy. */
+  epoch?: number;
 }
 
 /**
@@ -29,7 +33,13 @@ export interface SessionTarget {
  */
 export interface SessionSink {
   segments(target: SessionTarget, segments: readonly Segment[]): Promise<void>;
+  /** This copy's running totals; a sink that adds must keep what it already added (S5-H3). */
   usage(target: SessionTarget, usage: SessionUsage): Promise<void>;
+  /**
+   * The lane's first durable chunk: the audio asset exists from now on, so retention (D-02) finds
+   * the audio even if no usage is ever saved (instance killed mid-call, S5-H3).
+   */
+  audioStarted?(target: SessionTarget, lane: Lane, codec: 'pcm16' | 'opus'): Promise<void>;
   ended(target: SessionTarget, endedAt: Date): Promise<void>;
   /** Video part timing (ADR-0011 §3.4); `video.finalize` lines parts up on the session clock. */
   videoPart(
@@ -83,6 +93,8 @@ export class DbSink implements SessionSink {
   readonly #store: ChunkStore;
   readonly #enqueueVideoFinalize: boolean;
   readonly #enqueueSummary: boolean;
+  /** What each session copy already added to the shared rows (S5-H3), by session and epoch. */
+  readonly #added = new Map<string, SessionUsage>();
 
   /**
    * `enqueueVideoFinalize` / `enqueueSummary`: the meeting's end also creates the `video.finalize`
@@ -120,42 +132,34 @@ export class DbSink implements SessionSink {
 
   async #saveUsage(target: SessionTarget, usage: SessionUsage): Promise<void> {
     await this.#store.putUsage(usage, target.meetingId);
+    const key = copyKey(target);
+    const delta = usageGrowth(usage, this.#added.get(key));
     await this.#db.inWorkspace(target.workspaceId, async (tx) => {
-      // One audio asset per lane (the lane's chunk prefix): retention deletes it (D-02, S2-10); the
-      // pipeline sets `delete_after` once the notes exist.
       for (const lane of ['me', 'them'] as const) {
-        if (usage.audioMs[lane] === 0) continue;
-        await tx
-          .insertInto('audioAssets')
-          .values({
-            id: `aud_${target.meetingId}_${lane}`,
-            workspaceId: target.workspaceId,
-            meetingId: target.meetingId,
-            lane,
-            storageKey: audioPrefix(target.workspaceId, target.meetingId, lane),
-            codec: usage.codec ?? 'opus',
-            bytes: usage.bytesByLane[lane],
-            durationMs: usage.audioMs[lane],
-            deleteAfter: null,
-          })
-          .onConflict((oc) =>
-            oc.column('id').doUpdateSet({
-              bytes: usage.bytesByLane[lane],
-              durationMs: usage.audioMs[lane],
-            }),
-          )
-          .execute();
+        if (delta.audioMs[lane] === 0 && delta.bytesByLane[lane] === 0) continue;
+        await addAudioAsset(tx, target, lane, usage.codec ?? 'opus', {
+          bytes: delta.bytesByLane[lane],
+          durationMs: delta.audioMs[lane],
+        });
       }
-      await upsertRealtimeUsage(tx, {
+      await addRealtimeUsage(tx, {
         workspaceId: target.workspaceId,
         meetingId: target.meetingId,
         sttProvider: usage.stt.provider,
-        sttSecondsMe: usage.stt.audioMs.me / 1000,
-        sttSecondsThem: usage.stt.audioMs.them / 1000,
-        storageBytes: usage.bytesStored,
-        estimatedCostUsd: usage.estimatedCostUsd,
+        sttSecondsMe: delta.sttMs.me / 1000,
+        sttSecondsThem: delta.sttMs.them / 1000,
+        storageBytes: delta.bytesStored,
+        estimatedCostUsd: delta.estimatedCostUsd,
       });
     });
+    // Only after the commit: a failed save is added again, in full, by the next one.
+    this.#added.set(key, usage);
+  }
+
+  async audioStarted(target: SessionTarget, lane: Lane, codec: 'pcm16' | 'opus'): Promise<void> {
+    await this.#db.inWorkspace(target.workspaceId, (tx) =>
+      addAudioAsset(tx, target, lane, codec, { bytes: 0, durationMs: 0 }),
+    );
   }
 
   ended(target: SessionTarget, endedAt: Date): Promise<void> {
@@ -165,6 +169,7 @@ export class DbSink implements SessionSink {
   }
 
   #ended(target: SessionTarget, endedAt: Date): Promise<void> {
+    this.#added.delete(copyKey(target));
     return this.#db.inWorkspace(target.workspaceId, async (tx) => {
       await endMeeting(tx, target.meetingId, endedAt);
       if (this.#enqueueSummary) {
@@ -255,4 +260,71 @@ export class DbSink implements SessionSink {
       }),
     );
   }
+}
+
+function copyKey(target: SessionTarget): string {
+  return `${target.sessionId}:${target.epoch ?? 0}`;
+}
+
+/** Growth since what this copy already added; a copy's meter only grows, so nothing is negative. */
+export function usageGrowth(
+  usage: SessionUsage,
+  added: SessionUsage | undefined,
+): {
+  audioMs: Record<Lane, number>;
+  bytesByLane: Record<Lane, number>;
+  sttMs: Record<Lane, number>;
+  bytesStored: number;
+  estimatedCostUsd: number;
+} {
+  const grow = (now: number, before: number | undefined) => Math.max(0, now - (before ?? 0));
+  return {
+    audioMs: {
+      me: grow(usage.audioMs.me, added?.audioMs.me),
+      them: grow(usage.audioMs.them, added?.audioMs.them),
+    },
+    bytesByLane: {
+      me: grow(usage.bytesByLane.me, added?.bytesByLane.me),
+      them: grow(usage.bytesByLane.them, added?.bytesByLane.them),
+    },
+    sttMs: {
+      me: grow(usage.stt.audioMs.me, added?.stt.audioMs.me),
+      them: grow(usage.stt.audioMs.them, added?.stt.audioMs.them),
+    },
+    bytesStored: grow(usage.bytesStored, added?.bytesStored),
+    estimatedCostUsd: grow(usage.estimatedCostUsd, added?.estimatedCostUsd),
+  };
+}
+
+/**
+ * One audio asset per lane (the lane's chunk prefix): retention deletes it (D-02, S2-10) and the
+ * pipeline sets `delete_after` once the notes exist. Bytes and duration are added per save.
+ */
+async function addAudioAsset(
+  tx: WorkspaceTx,
+  target: SessionTarget,
+  lane: Lane,
+  codec: 'pcm16' | 'opus',
+  growth: { bytes: number; durationMs: number },
+): Promise<void> {
+  await tx
+    .insertInto('audioAssets')
+    .values({
+      id: `aud_${target.meetingId}_${lane}`,
+      workspaceId: target.workspaceId,
+      meetingId: target.meetingId,
+      lane,
+      storageKey: audioPrefix(target.workspaceId, target.meetingId, lane),
+      codec,
+      bytes: growth.bytes,
+      durationMs: growth.durationMs,
+      deleteAfter: null,
+    })
+    .onConflict((oc) =>
+      oc.column('id').doUpdateSet({
+        bytes: sql<number>`audio_assets.bytes + excluded.bytes`,
+        durationMs: sql<number>`audio_assets.duration_ms + excluded.duration_ms`,
+      }),
+    )
+    .execute();
 }

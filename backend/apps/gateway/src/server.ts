@@ -40,6 +40,8 @@ export const MAX_VIDEO_FRAGMENT_BYTES = 8 * 1024 * 1024;
  * (`session_ended`) and its STT streams are already closed.
  */
 export const ENDED_SESSION_TTL_MS = 24 * 60 * 60 * 1000;
+/** Shutdown waits this long for sessions to drain (S5-H3); Container Apps allows 30 s by default. */
+export const DRAIN_LIMIT_MS = 10_000;
 /** Held, connected sessions confirm their claim this often (S5-H1). */
 export const OWNERSHIP_CHECK_MS = 10_000;
 
@@ -794,12 +796,23 @@ export function createGateway(options: GatewayOptions): Gateway {
     server,
     sessions,
     close: async () => {
-      for (const client of wss.clients) client.terminate();
-      wss.close();
       for (const timer of evictions.values()) clearTimeout(timer);
       evictions.clear();
       clearInterval(sweep);
       clearInterval(ownership);
+      // Graceful first (S5-H3): writes in flight, usage and transcript finals are saved and clients
+      // reconnect elsewhere; bounded, because the platform kills the process after its grace period.
+      const drained = Promise.all(
+        [...sessions.values()].map((s) =>
+          s.drain().catch((error: unknown) => {
+            log('session.drain_failed', { sessionId: s.sessionId, code: errorCode(error) });
+          }),
+        ),
+      );
+      const limit = new Promise<void>((resolve) => setTimeout(resolve, DRAIN_LIMIT_MS).unref());
+      await Promise.race([drained, limit]);
+      for (const client of wss.clients) client.terminate();
+      wss.close();
       await Promise.all([...sessions.values()].map((s) => s.shutdown()));
       if (options.registry === undefined) await registry.close();
       await new Promise<void>((resolve) => server.close(() => resolve()));

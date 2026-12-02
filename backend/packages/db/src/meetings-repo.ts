@@ -163,19 +163,17 @@ export interface UsageRecord {
   estimatedCostUsd: number;
 }
 
-/** One row per meeting for the realtime path (S2-07), overwritten as counts grow. */
+/** One row per meeting for the realtime path (S2-07); every save adds to it. */
 export function realtimeUsageId(meetingId: string): string {
   return `use_rt_${meetingId}`;
 }
 
-export async function upsertRealtimeUsage(tx: WorkspaceTx, usage: UsageRecord): Promise<void> {
-  const values = {
-    sttProvider: usage.sttProvider,
-    sttSecondsMe: usage.sttSecondsMe.toFixed(3),
-    sttSecondsThem: usage.sttSecondsThem.toFixed(3),
-    storageBytes: usage.storageBytes,
-    estimatedCostUsd: usage.estimatedCostUsd.toFixed(6),
-  };
+/**
+ * Adds one save's growth to the meeting's realtime usage row (S5-H3). Gateway instances that held
+ * the session one after another (failover, S5-H1) each add their own part, so none overwrites
+ * another's counts.
+ */
+export async function addRealtimeUsage(tx: WorkspaceTx, usage: UsageRecord): Promise<void> {
   await tx
     .insertInto('usageRecords')
     .values({
@@ -183,9 +181,24 @@ export async function upsertRealtimeUsage(tx: WorkspaceTx, usage: UsageRecord): 
       workspaceId: usage.workspaceId,
       meetingId: usage.meetingId,
       llmModel: null,
-      ...values,
+      sttProvider: usage.sttProvider,
+      sttSecondsMe: usage.sttSecondsMe.toFixed(3),
+      sttSecondsThem: usage.sttSecondsThem.toFixed(3),
+      storageBytes: usage.storageBytes,
+      estimatedCostUsd: usage.estimatedCostUsd.toFixed(6),
     })
-    .onConflict((oc) => oc.column('id').doUpdateSet({ ...values, updatedAt: new Date() }))
+    .onConflict((oc) =>
+      oc.column('id').doUpdateSet({
+        sttProvider: sql<
+          string | null
+        >`coalesce(excluded.stt_provider, usage_records.stt_provider)`,
+        sttSecondsMe: sql<string>`usage_records.stt_seconds_me + excluded.stt_seconds_me`,
+        sttSecondsThem: sql<string>`usage_records.stt_seconds_them + excluded.stt_seconds_them`,
+        storageBytes: sql<number>`usage_records.storage_bytes + excluded.storage_bytes`,
+        estimatedCostUsd: sql<string>`usage_records.estimated_cost_usd + excluded.estimated_cost_usd`,
+        updatedAt: new Date(),
+      }),
+    )
     .execute();
 }
 

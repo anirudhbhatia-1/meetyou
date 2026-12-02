@@ -248,6 +248,30 @@ export const askRoutes: FastifyPluginAsync<AskRoutesOptions> = async (fastify, o
               false,
             );
           }
+          // The failed calls were billed: count them in the meeting's cost (S5-H3).
+          const spent = error.counters;
+          if (spent !== null && spent.calls > 0) {
+            await inWorkspace((tx) =>
+              tx
+                .insertInto('usageRecords')
+                .values({
+                  id: `use_ask_${newUlid()}`,
+                  workspaceId,
+                  meetingId,
+                  sttProvider: null,
+                  llmModel: spent.model,
+                  inputTokens: spent.usage.inputTokens,
+                  outputTokens: spent.usage.outputTokens + spent.usage.thinkingTokens,
+                })
+                .execute(),
+            ).catch((usageError: unknown) => {
+              // The answer already failed; a lost usage row must not change the reply.
+              request.log.warn(
+                { code: usageError instanceof Error ? usageError.name : 'unknown' },
+                'ask.usage_failed',
+              );
+            });
+          }
           throw new AppError(502, 'answer_failed', 'no answer could be produced', true);
         }
         if (error instanceof LlmHttpError) {
