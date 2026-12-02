@@ -21,8 +21,13 @@ const adminPw = process.env.PGADMIN;
 if (!adminPw) throw new Error('set PGADMIN (the postgres password) first');
 if (!/^[A-Za-z0-9]+$/.test(appPw)) throw new Error('unexpected meetyou_app password characters');
 
-// Supabase signs with its own CA; TLS stays on (ADR-0012 §2.3).
-const ssl = { rejectUnauthorized: false };
+// Supabase signs with its own CA; verify against the copy the images ship (ADR-0012 §2.3).
+const ssl = {
+  ca: readFileSync(
+    new URL('../../backend/packages/db/certs/supabase-root-2021.crt', import.meta.url),
+    'utf8',
+  ),
+};
 const base = { host, port: 5432, database: 'postgres', ssl };
 
 const admin = new pg.Client({ ...base, user: `postgres.${ref}`, password: adminPw });

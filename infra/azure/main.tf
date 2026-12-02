@@ -82,9 +82,10 @@ locals {
 resource "azurerm_key_vault_secret" "database_url" {
   name         = "database-url"
   key_vault_id = azurerm_key_vault.main.id
-  # Supavisor session mode: the user is <role>.<project ref>. sslmode=no-verify keeps TLS on but
-  # skips chain checks: Supabase signs with its own CA, which is not in Node's store [Verify].
-  value      = "postgres://${var.database_user}:${urlencode(var.db_app_password)}@${var.database_host}:5432/${var.database_name}?sslmode=no-verify"
+  # Supavisor session mode: the user is <role>.<project ref>. Supabase signs with its own CA (not
+  # in Node's store), so every image ships it at backend/packages/db/certs and verify-full checks
+  # the chain and host name. Deploy images with the file before applying this value.
+  value      = "postgres://${var.database_user}:${urlencode(var.db_app_password)}@${var.database_host}:5432/${var.database_name}?sslmode=verify-full&sslrootcert=/app/backend/packages/db/certs/supabase-root-2021.crt"
   depends_on = [azurerm_role_assignment.operator_kv_secrets]
 }
 

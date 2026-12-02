@@ -95,8 +95,12 @@ Central India and UAE North. Small VM sizes are `NotAvailableForSubscription`. A
   `meetyou_app.<project ref>`). The direct host is IPv6-only on the free plan and Container
   Apps egress is IPv4. Session mode keeps one server session per client, so graphile-worker's
   `LISTEN` and the migration runner's advisory lock work.
-- **TLS without certificate checks** (`sslmode=no-verify`) for now: Supabase signs with its own
-  CA. Shipping that CA in the images and verifying it is a follow-up **[Verify]**.
+- **TLS with certificate checks** (2026-12-02): Supabase signs with its own CA, "Supabase Root
+  2021 CA" (valid to 2031-04-26, SHA-256 `80:70:25:AD:…:72:E6:CA:FA`). The copy published by
+  Supabase matched the root the pooler serves. It lives in
+  `backend/packages/db/certs/supabase-root-2021.crt`, which every image copies. The URL uses
+  `sslmode=verify-full&sslrootcert=/app/backend/packages/db/certs/supabase-root-2021.crt`.
+  Before this, the URL used `sslmode=no-verify`.
 - **Connection budget:** the pooler's pool size bounds session-mode clients. Keep
   Σ(replicas × `PG_POOL_MAX`) below the project's pool size (Database settings).
 - **Free-plan limits:** 500 MB of data, no automatic backups, and the project pauses after a week
