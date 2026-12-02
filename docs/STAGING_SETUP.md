@@ -130,6 +130,14 @@ In this order (the apps reference the new secret, so it must exist before `apply
 5. Check: Settings → Google Calendar → Connect; Home shows **Up next** within a minute; the worker
    logs `calendar.synced`.
 
+### A.12 Link previews (2026-12-02, DESIGN §7.7)
+
+The web app gets `PUBLIC_ORIGIN`
+(`https://<web FQDN>`) so `web/server` can put absolute URLs in the Open Graph and Twitter tags.
+After pulling: `terraform apply -target=azurerm_container_app.web`. Check:
+`curl -s https://<web FQDN>/ | grep og:image` shows the full URL, then paste the link into WhatsApp
+or LinkedIn's Post Inspector. Without the variable the tags stay relative and previews show no image.
+
 ### A.10 Cost and shutting down
 - Portal → Cost Management → **Budgets**: monthly budget with alerts at 50 % and 90 %.
 - Always on: worker (1 replica), Managed Redis (~$12/month), registry (~$5/month). The other

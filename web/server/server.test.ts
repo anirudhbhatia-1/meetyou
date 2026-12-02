@@ -109,3 +109,63 @@ describe('content security policy (ADR-0012)', () => {
     expect(azure).not.toContain('googleapis');
   });
 });
+
+describe('link-preview origin (DESIGN §7.7)', () => {
+  const page = '<meta property="og:image" content="__PUBLIC_ORIGIN__/og-image.png" />';
+
+  async function serve(publicOrigin?: string) {
+    const dir = await mkdtemp(join(tmpdir(), 'zeno-og-'));
+    await writeFile(join(dir, 'index.html'), page);
+    await writeFile(join(dir, 'og-image.png'), '__PUBLIC_ORIGIN__');
+    const server = createWebServer({
+      staticDir: dir,
+      apiUrl: 'http://127.0.0.1:9',
+      googleClientId: 'client-1',
+      ...(publicOrigin !== undefined ? { publicOrigin } : {}),
+    });
+    const base = await listen(server);
+    return {
+      base,
+      close: async () => {
+        server.close();
+        await rm(dir, { recursive: true, force: true });
+      },
+    };
+  }
+
+  it('fills in the absolute origin on the page and on SPA routes, never in other files', async () => {
+    const { base, close } = await serve('https://zeno.example');
+    try {
+      const expected = '<meta property="og:image" content="https://zeno.example/og-image.png" />';
+      expect(await (await fetch(`${base}/`)).text()).toBe(expected);
+      expect(await (await fetch(`${base}/auth/callback`)).text()).toBe(expected);
+      expect(await (await fetch(`${base}/og-image.png`)).text()).toBe('__PUBLIC_ORIGIN__');
+    } finally {
+      await close();
+    }
+  });
+
+  it('leaves the tags relative without an origin', async () => {
+    const { base, close } = await serve();
+    try {
+      expect(await (await fetch(`${base}/`)).text()).toBe(
+        '<meta property="og:image" content="/og-image.png" />',
+      );
+    } finally {
+      await close();
+    }
+  });
+
+  it('refuses an origin that is not plain https', () => {
+    for (const bad of ['http://zeno.example', 'https://zeno.example/path', 'https://a.b/"><x']) {
+      expect(() =>
+        createWebServer({
+          staticDir: '.',
+          apiUrl: 'http://x',
+          googleClientId: 'c',
+          publicOrigin: bad,
+        }),
+      ).toThrow(/PUBLIC_ORIGIN/);
+    }
+  });
+});

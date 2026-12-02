@@ -1,0 +1,159 @@
+<!doctype html>
+<!--
+  Source of web/public/og-image.png, the 1200×630 link-preview image (DESIGN §7.7).
+  Regenerate after editing: `sh web/og/render.sh`. Colours and fonts match tokens.ts (light);
+  the meeting lines are sample data.
+-->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <style>
+      @font-face {
+        font-family: 'Newsreader';
+        font-weight: 400;
+        src: url('../../shared/design-tokens/node_modules/@fontsource/newsreader/files/newsreader-latin-400-normal.woff2')
+          format('woff2');
+      }
+      @font-face {
+        font-family: 'Newsreader';
+        font-weight: 400;
+        font-style: italic;
+        src: url('../../shared/design-tokens/node_modules/@fontsource/newsreader/files/newsreader-latin-400-italic.woff2')
+          format('woff2');
+      }
+      @font-face {
+        font-family: 'DM Sans';
+        font-weight: 400;
+        src: url('../../shared/design-tokens/node_modules/@fontsource/dm-sans/files/dm-sans-latin-400-normal.woff2')
+          format('woff2');
+      }
+      @font-face {
+        font-family: 'DM Sans';
+        font-weight: 600;
+        src: url('../../shared/design-tokens/node_modules/@fontsource/dm-sans/files/dm-sans-latin-600-normal.woff2')
+          format('woff2');
+      }
+      * {
+        box-sizing: border-box;
+        margin: 0;
+      }
+      html,
+      body {
+        width: 1200px;
+        height: 630px;
+        overflow: hidden;
+      }
+      body {
+        display: grid;
+        grid-template-columns: 1fr 440px;
+        gap: 48px;
+        align-items: center;
+        padding: 64px 72px;
+        background: linear-gradient(160deg, #ecf0fc 0%, #ead2d2 100%);
+        color: #14141c;
+        font-family: 'DM Sans', sans-serif;
+      }
+      .mark {
+        display: flex;
+        align-items: center;
+        gap: 14px;
+        font-weight: 600;
+        font-size: 34px;
+        letter-spacing: -0.035em;
+      }
+      .tile {
+        display: grid;
+        place-items: center;
+        width: 44px;
+        height: 44px;
+        border-radius: 12px;
+        background: linear-gradient(120deg, #dae2f8, #d6a4a4);
+        box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.75);
+        font-size: 25px;
+        font-weight: 600;
+        letter-spacing: 0;
+      }
+      h1 {
+        margin-top: 44px;
+        font:
+          400 74px/1.02 'Newsreader',
+          serif;
+        letter-spacing: -0.02em;
+      }
+      h1 em {
+        color: #6b3446;
+      }
+      .sub {
+        margin-top: 28px;
+        font-size: 24px;
+        line-height: 1.4;
+        color: #45454f;
+      }
+      .card {
+        border-radius: 22px;
+        background: #ffffff;
+        border: 1px solid #e4e3ec;
+        box-shadow: 0 24px 60px rgba(20, 20, 28, 0.12);
+        padding: 26px 28px;
+        display: grid;
+        gap: 18px;
+      }
+      .over {
+        font-size: 14px;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+        color: #585863;
+      }
+      .line {
+        display: grid;
+        gap: 4px;
+        font-size: 20px;
+        line-height: 1.4;
+      }
+      .who {
+        font-size: 15px;
+        color: #585863;
+      }
+      hr {
+        border: 0;
+        border-top: 1px solid #eeedf4;
+      }
+      .sum {
+        font:
+          400 23px/1.35 'Newsreader',
+          serif;
+      }
+      .cite {
+        display: inline-block;
+        margin-left: 6px;
+        padding: 1px 9px;
+        border-radius: 999px;
+        background: #f3e4ea;
+        color: #6b3446;
+        font:
+          600 14px/1.6 'DM Sans',
+          sans-serif;
+        vertical-align: 3px;
+      }
+    </style>
+  </head>
+  <body>
+    <div>
+      <p class="mark"><span class="tile">Z</span>Zeno</p>
+      <h1>Meeting notes that understand <em>Hinglish</em>.</h1>
+      <p class="sub">Records Google Meet from inside Chrome. No bot joins the call.</p>
+    </div>
+    <div class="card">
+      <p class="over">Transcript</p>
+      <div class="line">
+        <span class="who">Neha · 11:32</span>
+        Pricing page abhi ready nahi hai, so let’s launch next week.
+      </div>
+      <hr />
+      <p class="over">Summary</p>
+      <p class="sum">
+        Launch moves to next week: the pricing page isn’t ready.<span class="cite">11:32</span>
+      </p>
+    </div>
+  </body>
+</html>

@@ -344,6 +344,15 @@ notes for Google Meet"; then **Zeno** across the width in DM Sans 600 with Moonr
 (`min(27vw, 36vh, 400px)`, 30vw on phones, decorative and hidden from screen readers). No motion
 beyond scrolling; focus rings use `night-mark-to`.
 
+### 7.7 Link previews and favicon (2026-12-02)
+`web/index.html` carries the page title "Zeno · Meeting notes that understand Hinglish", a
+description, Open Graph and Twitter (`summary_large_image`) tags, a canonical link and an SVG
+favicon (the Moonrise "Z" tile). The preview image `web/public/og-image.png` (1200 × 630, light
+tokens, sample meeting lines) is drawn from `web/og/og-image.html`; regenerate with
+`sh web/og/render.sh`. Scrapers need absolute URLs, so the tags use `__PUBLIC_ORIGIN__`, which
+`web/server` replaces with `PUBLIC_ORIGIN` (dev and unset: relative). All routes share these tags
+(one document, hash routing).
+
 ---
 
 ## 8. In the call: Meet overlay, side panel, recording

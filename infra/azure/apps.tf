@@ -231,6 +231,11 @@ resource "azurerm_container_app" "web" {
         name  = "GOOGLE_CLIENT_ID"
         value = var.google_client_id
       }
+      # Absolute URLs for the link-preview tags in index.html (DESIGN §7.7).
+      env {
+        name  = "PUBLIC_ORIGIN"
+        value = "https://${local.fqdn.web}"
+      }
       # CSP media-src/connect-src for signed playback links (web/server contentSecurityPolicy).
       env {
         name  = "STORAGE_ORIGIN"

@@ -20,7 +20,16 @@ export interface WebServerOptions {
    * e.g. `https://<account>.blob.core.windows.net`. Defaults to Cloud Storage.
    */
   storageOrigin?: string;
+  /**
+   * This site's own https origin, e.g. `https://zeno.example`. Link-preview tags in index.html need
+   * absolute URLs, and one image serves every environment, so the server fills them in. Without
+   * it the tags stay relative (fine in a browser, but preview scrapers skip the image).
+   */
+  publicOrigin?: string;
 }
+
+const ORIGIN_PATTERN = /^https:\/\/[a-z0-9.-]+(:\d+)?$/i;
+const PUBLIC_ORIGIN_PLACEHOLDER = '__PUBLIC_ORIGIN__';
 
 const TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -95,6 +104,10 @@ export function createWebServer(options: WebServerOptions): Server {
   if (origin !== undefined && !/^https:\/\/[a-z0-9.-]+$/i.test(origin)) {
     throw new Error('STORAGE_ORIGIN must be an https origin without a path');
   }
+  const publicOrigin = options.publicOrigin ?? '';
+  if (publicOrigin !== '' && !ORIGIN_PATTERN.test(publicOrigin)) {
+    throw new Error('PUBLIC_ORIGIN must be an https origin without a path');
+  }
   const csp = contentSecurityPolicy(origin);
 
   async function proxy(req: IncomingMessage, res: ServerResponse, path: string): Promise<void> {
@@ -160,7 +173,10 @@ export function createWebServer(options: WebServerOptions): Server {
         ? 'public, max-age=31536000, immutable'
         : 'no-cache',
     );
-    res.end(await readFile(path));
+    const body = await readFile(path);
+    res.end(
+      isIndex ? body.toString('utf8').replaceAll(PUBLIC_ORIGIN_PLACEHOLDER, publicOrigin) : body,
+    );
   }
 
   return createServer((req, res) => {
@@ -207,6 +223,7 @@ if (import.meta.main) {
     apiUrl: required('API_URL'),
     googleClientId: required('GOOGLE_CLIENT_ID'),
     ...(process.env.STORAGE_ORIGIN ? { storageOrigin: process.env.STORAGE_ORIGIN } : {}),
+    ...(process.env.PUBLIC_ORIGIN ? { publicOrigin: process.env.PUBLIC_ORIGIN } : {}),
   });
   server.listen(port, process.env.HOST ?? '0.0.0.0', () => log('web.listening', { port }));
   process.on('SIGTERM', () => server.close());

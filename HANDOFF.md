@@ -6,7 +6,7 @@ pointer to where the full detail lives — the linked document stays the source 
 
 | Field | Value |
 |---|---|
-| Last updated | 2026-12-02 (Anirudh, Claude Code, landing footer; product renamed Zeno; product landing page; Stage 5 hardening S5-H1..H5, C1/C2, X2) |
+| Last updated | 2026-12-02 (Anirudh, Claude Code, link previews; landing footer; product renamed Zeno; product landing page; Stage 5 hardening S5-H1..H5, C1/C2, X2) |
 | Updated by | Anirudh (Codex) |
 | Repository | [anirudhbhatia-1/meetyou](https://github.com/anirudhbhatia-1/meetyou) — branches `main`, `anirudh`, `Gauravbro` |
 | Current stage | **Stage 4** complete in code; 2026-11-09 audit fixes landed; Stage-5 hardening planned (AUDIT §4); real Chrome/Meet checks pending (§7) |
@@ -208,6 +208,22 @@ Gaurav's S3-07..S3-11 — Gaurav should not start them).** **Stage 4 is complete
 ## 9. Session log
 
 Newest first. One entry per working session (either person).
+
+### 2026-12-02 — Anirudh (Claude Code) — Link previews, preview image and favicon
+
+After a review of the landing page against a "premium website" checklist (most of the visual items
+were already there), Anirudh agreed to fix what mattered most: the page had only `<title>Zeno</title>`,
+so WhatsApp/LinkedIn/Slack previews and search showed nothing. Now `web/index.html` has a
+description, Open Graph and Twitter tags, a canonical link and an SVG favicon; a 1200 × 630
+`og-image.png` rendered by headless Chrome from `web/og/og-image.html` (`sh web/og/render.sh`).
+`web/server` fills `__PUBLIC_ORIGIN__` from a new `PUBLIC_ORIGIN` env (validated https origin;
+relative when unset) so one image serves every environment; Terraform sets it for the web app.
+Tests: server fills the origin on `/` and SPA routes only, stays relative without it, refuses bad
+values. Checked a production build behind the real server locally. **Anirudh:** run
+`terraform apply -target=azurerm_container_app.web` after pulling, then check a pasted link in
+WhatsApp (STAGING_SETUP A.12). **Still open from the review:** the landing page's sign-in call to
+action leads to an empty library until the extension is on the Chrome Web Store; content is still
+client-rendered (fine for Google and previews, not for crawlers that skip JavaScript).
 
 ### 2026-12-02 — Anirudh (Claude Code) — Landing page closing footer
 
