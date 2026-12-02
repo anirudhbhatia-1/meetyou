@@ -38,7 +38,7 @@ locals {
 
   # env name => Key Vault secret name, per app.
   app_secrets = {
-    api     = { DATABASE_URL = "database-url", AUTH_SIGNING_JWKS = "auth-signing-jwks", GOOGLE_CLIENT_SECRET = "google-client-secret", GEMINI_API_KEY = "gemini-api-key", CALENDAR_TOKEN_KEYS = "calendar-token-keys" }
+    api     = { DATABASE_URL = "database-url", REDIS_URL = "redis-url", AUTH_SIGNING_JWKS = "auth-signing-jwks", GOOGLE_CLIENT_SECRET = "google-client-secret", GEMINI_API_KEY = "gemini-api-key", CALENDAR_TOKEN_KEYS = "calendar-token-keys" }
     gateway = { DATABASE_URL = "database-url", REDIS_URL = "redis-url", DEEPGRAM_API_KEY = "deepgram-api-key" }
     worker  = { DATABASE_URL = "database-url", DEEPGRAM_API_KEY = "deepgram-api-key", GEMINI_API_KEY = "gemini-api-key", GOOGLE_CLIENT_SECRET = "google-client-secret", CALENDAR_TOKEN_KEYS = "calendar-token-keys" }
   }

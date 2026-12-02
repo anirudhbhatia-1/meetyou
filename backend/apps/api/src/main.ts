@@ -3,6 +3,11 @@ import { createLlmProvider } from '@meetyou/providers';
 import { startTracing } from '@meetyou/tracing';
 import { buildApp } from './app.ts';
 import { loadConfig } from './config.ts';
+import {
+  connectRedis,
+  RedisIdempotencyStore,
+  RedisRateLimitStore,
+} from './middleware/redis-stores.ts';
 
 async function main() {
   const config = loadConfig();
@@ -31,10 +36,20 @@ async function main() {
     APP_ENV: config.env === 'test' ? 'ci' : config.env,
   });
 
+  // Shared across API replicas (S5-H2); without REDIS_URL each replica counts on its own.
+  const redis = config.redisUrl === undefined ? undefined : connectRedis(config.redisUrl);
+  if (redis !== undefined) await redis.connect();
+
   const app = await buildApp({
     db,
     config,
     llm,
+    ...(redis !== undefined
+      ? {
+          rateLimitStore: new RedisRateLimitStore(redis),
+          idempotencyStore: new RedisIdempotencyStore(redis),
+        }
+      : {}),
   });
 
   const address = await app.listen({
@@ -42,7 +57,10 @@ async function main() {
     host: config.host,
   });
 
-  app.log.info({ address, env: config.env }, 'MeetYou API server started');
+  app.log.info(
+    { address, env: config.env, redis: redis !== undefined },
+    'MeetYou API server started',
+  );
 
   const shutdown = async (signal: string) => {
     app.log.info({ signal }, 'Shutting down API server...');
@@ -50,6 +68,7 @@ async function main() {
     if (db) {
       await db.destroy();
     }
+    await redis?.quit();
     await tracing.shutdown();
     process.exit(0);
   };

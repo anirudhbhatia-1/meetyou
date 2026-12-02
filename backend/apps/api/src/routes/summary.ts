@@ -506,7 +506,14 @@ export const summaryRoutes: FastifyPluginAsync<{ pollMs?: number; streamMs?: num
   // GET /v1/meetings/{id}/events (S3-03): server-sent `progress` events until the notes are ready.
   fastify.get(
     '/v1/meetings/:id/events',
-    { preHandler: fastify.requireAuth, schema: { tags: ['summary'], params: idParams } },
+    {
+      // Each stream polls the database for up to STREAM_MS; pages reconnect about once a minute.
+      preHandler: [
+        fastify.requireAuth,
+        fastify.rateLimit({ name: 'progress', limit: 120, windowMs: 60_000, by: 'workspace' }),
+      ],
+      schema: { tags: ['summary'], params: idParams },
+    },
     async (request, reply) => {
       const { inWorkspace } = scope(request);
       const { id: meetingId } = request.params as { id: string };

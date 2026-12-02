@@ -4,6 +4,11 @@ import { IdempotencyInFlightError } from '../errors.ts';
 
 export const IDEMPOTENCY_HEADER = 'idempotency-key';
 export const DEFAULT_IDEMPOTENCY_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
+/**
+ * The in-flight lock outlives any request; a crashed instance's lock then expires on its own
+ * instead of refusing the key for 24 hours (the store is shared Redis since S5-H2).
+ */
+export const IN_FLIGHT_TTL_MS = 2 * 60 * 1000;
 
 export interface CachedResponse {
   statusCode: number;
@@ -128,7 +133,7 @@ const idempotencyPluginAsync: FastifyPluginAsync<IdempotencyOptions> = async (fa
       }
     }
 
-    const acquired = await store.setInFlight(compositeKey);
+    const acquired = await store.setInFlight(compositeKey, IN_FLIGHT_TTL_MS);
     if (!acquired) {
       throw new IdempotencyInFlightError();
     }

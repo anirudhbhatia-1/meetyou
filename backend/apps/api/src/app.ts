@@ -20,7 +20,7 @@ import { loadConfig, type ApiConfig } from './config.ts';
 import { handleFastifyError, handleNotFound } from './errors.ts';
 import { authPlugin } from './middleware/auth.ts';
 import { idempotencyPlugin, type IdempotencyStore } from './middleware/idempotency.ts';
-import { rateLimitPlugin } from './middleware/rate-limit.ts';
+import { rateLimitPlugin, type RateLimitStore } from './middleware/rate-limit.ts';
 import { swaggerPlugin } from './plugins/swagger.ts';
 import { accountRoutes } from './routes/account.ts';
 import { askRoutes } from './routes/ask.ts';
@@ -49,6 +49,8 @@ export interface BuildAppOptions {
   db?: Db;
   config?: Partial<ApiConfig>;
   idempotencyStore?: IdempotencyStore;
+  /** Shared rate-limit counts (Redis when deployed, S5-H2); per process when absent. */
+  rateLimitStore?: RateLimitStore;
   fastifyOptions?: FastifyServerOptions;
   /** Recordings bucket for video URLs; built from GCS_AUDIO_BUCKET when absent. */
   bucket?: SignableBucket;
@@ -115,6 +117,9 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
               },
             },
           },
+    // Request bodies are small JSON (1 MiB default bodyLimit); a client that takes longer than
+    // this to send one is cut off, so slow uploads cannot hold sockets (S5-H2).
+    requestTimeout: 30_000,
     ...options.fastifyOptions,
   });
 
@@ -139,7 +144,7 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
   });
 
   // 4. Idempotency Key Middleware
-  await app.register(rateLimitPlugin);
+  await app.register(rateLimitPlugin, { store: options.rateLimitStore });
   await app.register(idempotencyPlugin, {
     store: options.idempotencyStore,
   });

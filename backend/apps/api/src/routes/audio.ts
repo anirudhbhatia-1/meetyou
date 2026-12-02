@@ -23,7 +23,11 @@ export const audioRoutes: FastifyPluginAsync<AudioRoutesOptions> = async (fastif
   fastify.get(
     '/v1/meetings/:id/audio',
     {
-      preHandler: fastify.requireAuth,
+      // Joining a lane reads every stored chunk; a player needs one request per lane.
+      preHandler: [
+        fastify.requireAuth,
+        fastify.rateLimit({ name: 'audio', limit: 30, windowMs: 60_000, by: 'workspace' }),
+      ],
       schema: {
         tags: ['meetings'],
         params: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] },

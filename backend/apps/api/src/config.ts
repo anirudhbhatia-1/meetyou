@@ -8,6 +8,8 @@ export interface ApiConfig {
   env: 'local' | 'staging' | 'production' | 'test';
   corsOrigins: (string | RegExp)[];
   databaseUrl?: string;
+  /** Shared rate limits and idempotency records (S5-H2); per process without it. */
+  redisUrl?: string;
   authSigningJwks?: string;
   googleClientId?: string;
   googleClientSecret?: string;
@@ -72,6 +74,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig {
     env: appEnv,
     corsOrigins,
     databaseUrl: env.DATABASE_URL,
+    redisUrl: env.REDIS_URL,
     authSigningJwks: env.AUTH_SIGNING_JWKS,
     googleClientId: env.GOOGLE_CLIENT_ID,
     googleClientSecret: env.GOOGLE_CLIENT_SECRET,
