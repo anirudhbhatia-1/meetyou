@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
 import { withFallback } from './llm/fallback.ts';
+import { withRetry, type RetryPolicy } from './llm/retry.ts';
 import {
   GEMINI_DEFAULT_FALLBACK_MODEL,
   GEMINI_DEFAULT_MODEL,
@@ -46,17 +47,19 @@ export interface Providers {
  */
 export function createLlmProvider(
   raw: Record<string, string | undefined>,
-  deps: { fetch?: typeof fetch } = {},
+  deps: { fetch?: typeof fetch; retry?: RetryPolicy } = {},
 ): LlmProvider | null {
   const env = ProviderEnv.parse(raw);
   assertFreeKeyAllowed(env);
   if (env.LLM_PROVIDER === 'none') return null;
   const key = env.GEMINI_API_KEY;
   if (key === undefined || key === '') throw new Error('LLM_PROVIDER=gemini needs GEMINI_API_KEY');
-  const primary = geminiProvider(key, { model: env.GEMINI_MODEL, ...deps });
+  const { retry, ...http } = deps;
+  const primary = withRetry(geminiProvider(key, { model: env.GEMINI_MODEL, ...http }), retry);
   const fallbackModel = env.GEMINI_FALLBACK_MODEL;
   if (fallbackModel === 'none' || fallbackModel === env.GEMINI_MODEL) return primary;
-  return withFallback(primary, geminiProvider(key, { model: fallbackModel, ...deps }));
+  // The fallback model gets one call: the primary already waited out its own retries (S5-H4).
+  return withFallback(primary, geminiProvider(key, { model: fallbackModel, ...http }));
 }
 
 /**

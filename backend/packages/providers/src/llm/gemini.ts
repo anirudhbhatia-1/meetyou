@@ -123,8 +123,15 @@ export function geminiProvider(
         body: JSON.stringify(geminiRequestBody(request)),
         signal: AbortSignal.timeout(options.timeoutMs ?? TIMEOUT_MS),
       });
-      // The body is not read on errors: it can echo parts of the request (meeting content).
-      if (!response.ok) throw new LlmHttpError(response.status);
+      // The body is not read on errors: it can echo parts of the request (meeting content). Only a
+      // numeric Retry-After header is used; Google's RetryInfo in the error body is not read.
+      if (!response.ok) {
+        const after = Number(response.headers.get('retry-after'));
+        throw new LlmHttpError(
+          response.status,
+          Number.isFinite(after) && after > 0 ? after * 1000 : null,
+        );
+      }
       return parseGeminiResponse(await response.json(), model);
     },
   };

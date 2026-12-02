@@ -15,6 +15,8 @@ import { TEMPLATES, type SummaryTemplate } from './templates.ts';
 export interface SummarizeOptions {
   /** Above this many transcript tokens the meeting is summarized in parts (PRD AI-08). */
   chunkThresholdTokens?: number;
+  /** Above this the run is refused before any call, so one recording cannot run up unbounded cost. */
+  maxInputTokens?: number;
   /** Size of each part when chunked. */
   chunkTokens?: number;
   overlapMs?: number;
@@ -42,6 +44,8 @@ export interface SummaryRun {
  */
 const DEFAULTS = {
   chunkThresholdTokens: 200_000,
+  // About 80 hours of talk (S5-H4): no real meeting comes near it; a runaway recording stops here.
+  maxInputTokens: 1_000_000,
   chunkTokens: 100_000,
   overlapMs: 60_000,
   // [Verify] whether Gemini counts thinking tokens against this limit; generous so a 60-minute
@@ -94,6 +98,7 @@ export async function summarize(
     );
 
   const whole = inputBlock(input);
+  if (estimateTokens(whole) > o.maxInputTokens) throw new GenerationFailedError('too_long');
   let output: SummaryOutput;
   let parts = 1;
   if (estimateTokens(whole) <= o.chunkThresholdTokens) {

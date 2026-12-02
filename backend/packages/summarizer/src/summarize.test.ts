@@ -199,6 +199,14 @@ describe('summarize (S3-01)', () => {
     expect(llm.requests).toHaveLength(0);
   });
 
+  it('refuses a recording above the input cap before any model call (S5-H4)', async () => {
+    const llm = fakeLlm([]);
+    await expect(summarize(standupInput(), llm, { maxInputTokens: 10 })).rejects.toMatchObject({
+      reason: 'too_long',
+    });
+    expect(llm.requests).toHaveLength(0);
+  });
+
   it('summarizes long meetings in overlapping parts, then merges them (PRD AI-08)', async () => {
     const input = standupInput();
     const segId = input.segments[1]?.id ?? '';

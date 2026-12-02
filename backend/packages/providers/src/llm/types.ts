@@ -38,12 +38,15 @@ export class LlmHttpError extends Error {
   readonly status: number;
   /** Rate limits and server errors; a bad request or a bad key will not get better. */
   readonly retryable: boolean;
+  /** From a numeric `Retry-After` header, when the vendor sent one. */
+  readonly retryAfterMs: number | null;
 
-  constructor(status: number) {
+  constructor(status: number, retryAfterMs: number | null = null) {
     super(`llm http ${status}`);
     this.name = 'LlmHttpError';
     this.status = status;
     this.retryable = status === 429 || status >= 500;
+    this.retryAfterMs = retryAfterMs;
   }
 }
 

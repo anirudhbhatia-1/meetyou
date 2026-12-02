@@ -159,13 +159,17 @@ describe('LLM registry', () => {
           : new Response(JSON.stringify(reply('{"title":"x"}'))),
       );
     }) as unknown as typeof fetch;
+    const retry = { attempts: 3, baseDelayMs: 0, maxDelayMs: 0 };
     const llm = createLlmProvider(
       { LLM_PROVIDER: 'gemini', GEMINI_API_KEY: 'k' },
-      { fetch: fakeFetch },
+      { fetch: fakeFetch, retry },
     );
     const result = await llm?.generateStructured(request);
     expect(result?.json).toEqual({ title: 'x' });
+    // The default model is retried with backoff first (S5-H4), then the fallback answers once.
     expect(urls.map((u) => u.split('/models/')[1])).toEqual([
+      `${GEMINI_DEFAULT_MODEL}:generateContent`,
+      `${GEMINI_DEFAULT_MODEL}:generateContent`,
       `${GEMINI_DEFAULT_MODEL}:generateContent`,
       `${GEMINI_DEFAULT_FALLBACK_MODEL}:generateContent`,
     ]);
@@ -173,9 +177,9 @@ describe('LLM registry', () => {
     urls.length = 0;
     const single = createLlmProvider(
       { LLM_PROVIDER: 'gemini', GEMINI_API_KEY: 'k', GEMINI_FALLBACK_MODEL: 'none' },
-      { fetch: fakeFetch },
+      { fetch: fakeFetch, retry },
     );
     await expect(single?.generateStructured(request)).rejects.toMatchObject({ status: 503 });
-    expect(urls).toHaveLength(1);
+    expect(urls).toHaveLength(3);
   });
 });
