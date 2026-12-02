@@ -71,7 +71,7 @@ export function VideoPlayer({
     const el = video.current;
     if (startAt === null || el === null || playback == null || el.readyState === 0) return;
     el.currentTime = Math.max(0, (startAt - playback.startMs) / 1000);
-    claimPlayback(() => el.pause());
+    claimPlayback(el, () => el.pause());
     el.play().catch(() => undefined);
     // Only a new start time seeks; playback identity is stable once loaded.
   }, [startAt]);
@@ -84,7 +84,7 @@ export function VideoPlayer({
       if (el.readyState === 0) pendingSeek.current = seconds;
       else el.currentTime = seconds;
       // Chrome may refuse to start with sound outside a click; the seek still happened.
-      claimPlayback(() => el.pause());
+      claimPlayback(el, () => el.pause());
       el.play().catch(() => undefined);
       box.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
     },
@@ -156,7 +156,7 @@ export function VideoPlayer({
         onClick={toggle}
         onPlay={(e) => {
           const el = e.currentTarget;
-          claimPlayback(() => el.pause());
+          claimPlayback(el, () => el.pause());
           setPlaying(true);
           onPlayingChange?.(true);
         }}

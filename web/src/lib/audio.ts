@@ -36,16 +36,18 @@ export interface MeetingAudio {
   unavailable: boolean;
 }
 
-let stopOther: (() => void) | null = null;
+let current: { owner: object; stop: () => void } | null = null;
 
 /**
  * Only one player sounds at a time on the page (DESIGN §6.19): the transcript and the citation card
  * each have a player, and clicking one used to leave the other playing (2026-11-09 audit). A player
- * calls this when it starts; the previous one is paused.
+ * calls this when it starts, naming itself (its media element); a different previous player is
+ * paused. Comparing owners, not stop functions: the video player builds a new function on every
+ * play, so after a pause it stopped itself the moment it started again (2026-12-02).
  */
-export function claimPlayback(stop: () => void): void {
-  if (stopOther !== null && stopOther !== stop) stopOther();
-  stopOther = stop;
+export function claimPlayback(owner: object, stop: () => void): void {
+  if (current !== null && current.owner !== owner) current.stop();
+  current = { owner, stop };
 }
 
 /** Lanes fetched once per meeting for every player on the page, released with the last one. */
@@ -143,7 +145,7 @@ export function useMeetingAudio(api: LibraryApi, meetingId: string): MeetingAudi
         current.current = lane;
       }
       audio.currentTime = fileMs / 1000;
-      claimPlayback(stop.current);
+      claimPlayback(audio, stop.current);
       await audio.play().catch(() => undefined);
       return true;
     },
