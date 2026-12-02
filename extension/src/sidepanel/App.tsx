@@ -107,7 +107,8 @@ function useBackOnlineToast(state: CaptureState): void {
   const toast = useToast();
   const previous = useRef(state.link);
   useEffect(() => {
-    if (previous.current === 'reconnecting' && state.link === 'online') {
+    // Back from a drop, the buffered audio usually makes the link `slow` first (catching up).
+    if (previous.current === 'reconnecting' && (state.link === 'online' || state.link === 'slow')) {
       toast({ message: 'Back online — catching up' });
     }
     previous.current = state.link;

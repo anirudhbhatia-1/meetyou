@@ -16,6 +16,7 @@ const LINK_TEXT: Record<StreamLink, string> = {
   off: 'off (local capture only)',
   connecting: 'connecting…',
   online: 'online',
+  slow: 'online — audio is waiting to be sent',
   reconnecting: 'reconnecting — audio is buffered locally',
 };
 

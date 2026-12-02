@@ -82,8 +82,11 @@ describe('message parsers', () => {
       text: 'haan theek hai',
       startMs: 1200,
       speaker: 'spk_2',
+      language: 'hi',
     };
     expect(parseSidePanelMessage(line)).toEqual(line);
+    expect(parseSidePanelMessage({ ...line, language: null })).toEqual({ ...line, language: null });
+    expect(parseSidePanelMessage({ ...line, language: 7 })).toBeNull();
     expect(parseSidePanelMessage({ ...line, lane: 'both' })).toBeNull();
     expect(parseSidePanelMessage({ ...line, speaker: null })).toEqual({ ...line, speaker: null });
     expect(parseSidePanelMessage({ ...line, speaker: 3 })).toBeNull();

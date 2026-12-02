@@ -8,3 +8,16 @@ export function formatClock(ms: number): string {
   const s = String(total % 60).padStart(2, '0');
   return h > 0 ? `${h}:${String(m).padStart(2, '0')}:${s}` : `${m}:${s}`;
 }
+
+const DEVANAGARI = /[\u0900-\u097F]/;
+
+/**
+ * `lang` for a transcript line (DESIGN §21 accessibility): Hindi in Roman script is `hi-Latn`, so
+ * screen readers do not read it as English or as Devanagari. Same rule as the web app's
+ * `segmentLang`; undefined when the provider gave no language.
+ */
+export function lineLang(language: string | null, text: string): string | undefined {
+  if (language === null || language === '' || language === 'und') return undefined;
+  if (language === 'hi' && !DEVANAGARI.test(text)) return 'hi-Latn';
+  return language;
+}

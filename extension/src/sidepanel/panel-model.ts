@@ -77,6 +77,8 @@ export function connectionFor(link: StreamLink): { text: string; tone: 'ok' | 'w
   switch (link) {
     case 'online':
       return { text: 'Good connection', tone: 'ok' };
+    case 'slow':
+      return { text: 'Slow', tone: 'warn' };
     case 'connecting':
       return { text: 'Connecting…', tone: 'warn' };
     case 'reconnecting':

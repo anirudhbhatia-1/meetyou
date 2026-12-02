@@ -74,6 +74,7 @@ function forwardTranscript(message: ServerMessage): void {
       text: message.text,
       startMs: message.startMs,
       speaker: null,
+      language: null,
     });
   } else if (message.type === 'transcript.segment') {
     notifySidePanel({
@@ -84,6 +85,7 @@ function forwardTranscript(message: ServerMessage): void {
       text: message.segment.text,
       startMs: message.segment.startMs,
       speaker: message.segment.speakerClusterId ?? null,
+      language: message.segment.language,
     });
   }
 }

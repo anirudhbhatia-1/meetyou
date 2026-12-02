@@ -59,6 +59,7 @@ describe('side panel model (DESIGN §8.5–§8.7, §9)', () => {
 
   it('describes the connection and the video lane in words', () => {
     expect(connectionFor('online')).toEqual({ text: 'Good connection', tone: 'ok' });
+    expect(connectionFor('slow')).toEqual({ text: 'Slow', tone: 'warn' });
     expect(connectionFor('reconnecting')).toEqual({ text: 'Offline', tone: 'error' });
     expect(videoLineFor('recording')).toEqual({ recording: true, text: 'Recording screen' });
     expect(videoLineFor('failed').recording).toBe(false);

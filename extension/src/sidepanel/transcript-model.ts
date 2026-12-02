@@ -8,6 +8,8 @@ export interface TranscriptLine {
   speaker: string | null;
   startMs: number;
   text: string;
+  /** Provider language; an interim line borrows its lane's last final one (§21 `lang`). */
+  language: string | null;
 }
 
 export interface TranscriptView {
@@ -24,14 +26,23 @@ export const EMPTY_TRANSCRIPT: TranscriptView = { finals: [], interim: {}, nextK
 
 export function applyTranscript(
   view: TranscriptView,
-  update: { final: boolean; lane: Lane; text: string; startMs: number; speaker: string | null },
+  update: {
+    final: boolean;
+    lane: Lane;
+    text: string;
+    startMs: number;
+    speaker: string | null;
+    language?: string | null;
+  },
 ): TranscriptView {
+  const lastFinal = view.finals.findLast((l) => l.lane === update.lane);
   const line: TranscriptLine = {
     key: view.nextKey,
     lane: update.lane,
     speaker: update.speaker,
     startMs: update.startMs,
     text: update.text,
+    language: update.language ?? lastFinal?.language ?? null,
   };
   if (!update.final) {
     return {

@@ -14,6 +14,7 @@ import {
   SILENT_AFTER_MS,
   videoLineFor,
 } from './panel-model.ts';
+import { lineLang } from '../format.ts';
 import { speakerLabel, type ParticipantName } from './speaker-label.ts';
 import { visibleLines } from './transcript-model.ts';
 import { LocalOnlyBanner } from './StateViews.tsx';
@@ -347,7 +348,9 @@ function TranscriptList({
               {line.lane === 'me' ? 'You' : speakerLabel('them', line.speaker, participants)}{' '}
               <span className="line-time num">{formatClock(line.startMs)}</span>
             </span>
-            <span className="line-text">{line.text}</span>
+            <span className="line-text" lang={lineLang(line.language, line.text)}>
+              {line.text}
+            </span>
           </div>
         ))}
         {paused && <div className="paused-pill">Paused — nothing is being recorded</div>}

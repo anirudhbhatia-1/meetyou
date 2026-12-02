@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
+import { lineLang } from '../format.ts';
 import {
   applyTranscript,
   EMPTY_TRANSCRIPT,
@@ -33,6 +34,29 @@ describe('live transcript (FR-LIV-02)', () => {
       ['them', true],
       ['me', false],
     ]);
+  });
+
+  it("gives interim lines their lane's last final language, for the lang attribute", () => {
+    let view = applyTranscript(EMPTY_TRANSCRIPT, {
+      final: true,
+      lane: 'them',
+      text: 'Kal milte hain',
+      startMs: 0,
+      speaker: null,
+      language: 'hi',
+    });
+    view = applyTranscript(view, {
+      final: false,
+      lane: 'them',
+      text: 'Theek',
+      startMs: 2_000,
+      speaker: null,
+      language: null,
+    });
+    expect(view.interim.them?.language).toBe('hi');
+    expect(lineLang('hi', 'Kal milte hain')).toBe('hi-Latn');
+    expect(lineLang('hi', 'कल मिलते हैं')).toBe('hi');
+    expect(lineLang(null, 'Hello')).toBeUndefined();
   });
 
   it('keeps only the live tail', () => {

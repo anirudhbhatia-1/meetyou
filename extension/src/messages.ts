@@ -8,7 +8,8 @@ export type LaneFlags = Record<Lane, boolean>;
 export type CaptureFailure = 'tab_capture_failed' | 'audio_context_failed';
 
 /** Connection to the gateway: `off` when this build or session does not stream. */
-export type StreamLink = 'off' | 'connecting' | 'online' | 'reconnecting';
+/** `slow`: connected, but audio waits to be sent (more than a few seconds behind, §8.6). */
+export type StreamLink = 'off' | 'connecting' | 'online' | 'slow' | 'reconnecting';
 
 export type VideoStatus = 'off' | 'recording' | 'unsupported' | 'failed';
 
@@ -152,6 +153,8 @@ export type SidePanelMessage =
       startMs: number;
       /** Diarized cluster of a `them` segment (e.g. "spk_2"), null when unknown. */
       speaker: string | null;
+      /** The provider's language for a final segment; null for interim text. */
+      language: string | null;
     }
   /** Video fragment upload (ADR-0011 §3.3): fragments left, and uploaded since the uploader started. */
   | { target: 'sidepanel'; type: 'video.upload'; pending: number; uploaded: number }
@@ -231,7 +234,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null;
 }
 
-const LINKS = new Set<string>(['off', 'connecting', 'online', 'reconnecting']);
+const LINKS = new Set<string>(['off', 'connecting', 'online', 'slow', 'reconnecting']);
 const VIDEO = new Set<string>(['off', 'recording', 'unsupported', 'failed']);
 const LANES = new Set<string>(['me', 'them']);
 
@@ -394,7 +397,8 @@ export function parseSidePanelMessage(message: unknown): SidePanelMessage | null
     LANES.has(message.lane) &&
     typeof message.text === 'string' &&
     isLevel(message.startMs) &&
-    (message.speaker === null || typeof message.speaker === 'string')
+    (message.speaker === null || typeof message.speaker === 'string') &&
+    (message.language === null || typeof message.language === 'string')
   ) {
     return {
       target: 'sidepanel',
@@ -404,6 +408,7 @@ export function parseSidePanelMessage(message: unknown): SidePanelMessage | null
       text: message.text,
       startMs: message.startMs,
       speaker: message.speaker,
+      language: message.language,
     };
   }
   if (message.type === 'capture.limit_warning') {

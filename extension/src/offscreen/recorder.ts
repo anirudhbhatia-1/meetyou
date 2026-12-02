@@ -22,6 +22,10 @@ import {
 } from './video-recorder.ts';
 import { AUDIO_BACKLOG_LIMIT_MS } from './video-uploader.ts';
 
+/** Connected, but this much audio waits to be sent: the panel says "Slow" (§8.6, S5-X2). */
+export const SLOW_BACKLOG_MS = 3_000;
+const SLOW_CHECK_MS = 1_000;
+
 /** FR-CAP-07: a network loss of up to 10 minutes loses no audio, including one that spans Stop. */
 export const DRAIN_TIMEOUT_MS = 10 * 60_000;
 
@@ -123,6 +127,15 @@ export async function startRecorder(options: {
   let micMuted = false;
   let client: StreamClient | null = null;
   let link: StreamLink = 'off';
+  /** What the panel last heard: `slow` stands in for `online` while audio waits to be sent. */
+  let reportedLink: StreamLink = 'off';
+  const reportLink = (): void => {
+    const shown: StreamLink =
+      link === 'online' && client !== null && client.backlogMs() > SLOW_BACKLOG_MS ? 'slow' : link;
+    if (shown === reportedLink) return;
+    reportedLink = shown;
+    events.onLink(shown);
+  };
 
   /** Write first (FR-CAP-07), then tell the stream client; per-lane order is kept by chaining. */
   const enqueueFrame = (lane: Lane, payload: Uint8Array, captureMs: number): void => {
@@ -231,13 +244,15 @@ export async function startRecorder(options: {
       openSocket: (url, protocols) => new WebSocket(url, protocols),
       onLink(next) {
         link = next;
-        events.onLink(next);
+        reportLink();
       },
       onServerMessage: events.onTranscript,
       onError: events.onError,
     });
     client.start();
   }
+  // The panel shows "Slow" while connected audio waits to be sent (§8.6); checked once a second.
+  const slowCheck = client === null ? null : setInterval(reportLink, SLOW_CHECK_MS);
 
   let video: VideoStatus = 'off';
   let part: VideoPart | null = null;
@@ -391,6 +406,7 @@ export async function startRecorder(options: {
       events.onVideo(video);
     },
     async stop() {
+      if (slowCheck !== null) clearInterval(slowCheck);
       const at = capture.nowMs();
       paused = true;
       await switching;
