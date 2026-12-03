@@ -66,8 +66,11 @@ locals {
   # Consumption plan CPU/memory pairs. The worker runs ffmpeg (video.finalize).
   app_size = {
     # One replica each: Supabase's free session pooler allows about 15 connections (ADR-0012 §2.3).
-    api     = { cpu = 0.5, memory = "1Gi", min = 0, max = 1 }
-    gateway = { cpu = 0.5, memory = "1Gi", min = 0, max = 1 }
+    api = { cpu = 0.5, memory = "1Gi", min = 0, max = 1 }
+    # Never scaled to zero: Azure's HTTP scaler counts a recording's WebSocket only when it
+    # connects, so a gateway at min 0 was shut down about 5 minutes into a call and the rest of
+    # the meeting's audio was lost (2026-12-02, KEDAScaleTargetDeactivated mid-call).
+    gateway = { cpu = 0.5, memory = "1Gi", min = 1, max = 1 }
     worker  = { cpu = 1.0, memory = "2Gi", min = 1, max = 1 }
   }
 }
