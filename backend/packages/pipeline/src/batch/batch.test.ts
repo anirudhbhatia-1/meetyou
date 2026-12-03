@@ -455,6 +455,50 @@ describe('meeting.retranscribe', () => {
     expect(after.usage).toHaveLength(1);
   });
 
+  it.each([
+    { label: 'empty', them: [] },
+    {
+      label: 'truncated',
+      them: [{ startMs: 0, endMs: 900, text: 'Razorpay payment', speaker: 0, words: [] }],
+    },
+    {
+      label: 'one-word',
+      them: [{ startMs: 0, endMs: 4_000, text: 'Razorpay', speaker: 0, words: [] }],
+    },
+    {
+      label: 'punctuation-only',
+      them: [{ startMs: 0, endMs: 4_000, text: '…?!', speaker: 0, words: [] }],
+    },
+  ])('preserves the $label lane when the other lane is updated', async ({ them }) => {
+    const bucket = new MemoryBucket();
+    const { meetingId, live } = await finished(bucket);
+    await retranscribeTask({
+      db: env.db,
+      bucket,
+      stt: stt({
+        them,
+        me: [
+          {
+            startMs: 5_000,
+            endMs: 8_000,
+            text: 'I will add a regression test for failed refunds tomorrow.',
+            words: [],
+          },
+        ],
+      }),
+    }).handle({ workspaceId, meetingId }, helpers);
+
+    const after = await state(meetingId);
+    const [remote, local] = after.segments;
+    expect(remote).toMatchObject({ id: live[0]?.id, lane: 'them', source: 'live' });
+    expect(local).toMatchObject({ lane: 'me', source: 'batch' });
+    expect(local?.id).not.toBe(live[1]?.id);
+    expect(after.citations.map((c) => c.segmentId).sort()).toEqual([remote?.id, local?.id].sort());
+    expect(after.question.segmentIds).toEqual([remote?.id]);
+    expect(after.clusters.map((c) => c.providerLabel)).toEqual(['spk_1']);
+    expect(after.usage).toHaveLength(2);
+  });
+
   it('carries done action items over to the rewritten notes', async () => {
     const bucket = new MemoryBucket();
     const { meetingId, summaryId } = await finished(bucket);

@@ -13,7 +13,13 @@ import { z } from 'zod';
 
 import { lockMeeting } from '../store.ts';
 import { summarizeJob, summarizeJobKey } from '../task.ts';
-import { MATERIAL_CHANGE, mapSegmentIds, transcriptChange } from './align.ts';
+import {
+  coversSpeech,
+  hasSpeech,
+  MATERIAL_CHANGE,
+  mapSegmentIds,
+  transcriptChange,
+} from './align.ts';
 import { joinLaneAudio, type TimeMap } from './lane-audio.ts';
 import { applySpeakerNames, nameLiveClusters } from './naming.ts';
 
@@ -167,9 +173,8 @@ export function retranscribeTask(deps: {
         );
       });
 
-      const fresh: NewSegment[] = [];
-      /** Lanes the batch model actually re-read: only their live segments are replaced. */
-      const lanes: Lane[] = [];
+      const candidates: NewSegment[] = [];
+      const reread: Lane[] = [];
       for (const lane of LANES) {
         const audio = await joinLaneAudio(deps.bucket, workspaceId, meetingId, lane);
         if (audio === null) continue;
@@ -200,10 +205,14 @@ export function retranscribeTask(deps: {
             })
             .execute(),
         );
-        lanes.push(lane);
-        fresh.push(...toSegments(workspaceId, meetingId, lane, result.segments, audio.timeMap));
+        reread.push(lane);
+        candidates.push(
+          ...toSegments(workspaceId, meetingId, lane, result.segments, audio.timeMap).filter(
+            (segment) => hasSpeech(segment.text),
+          ),
+        );
       }
-      if (lanes.length === 0) {
+      if (reread.length === 0) {
         log.log('batch.skipped', { meetingId, reason: 'no_audio' });
         return;
       }
@@ -211,23 +220,22 @@ export function retranscribeTask(deps: {
       const outcome = await deps.db.inWorkspace(workspaceId, async (tx) => {
         // Serialized with summary writes; the meeting may have been deleted during the STT calls.
         if (!(await lockMeeting(tx, meetingId))) return null;
-        const live = await tx
+        const existing = await tx
           .selectFrom('transcriptSegments')
           .select(['id', 'lane', 'startMs', 'endMs', 'text', 'flags', 'speakerClusterId'])
           .where('meetingId', '=', meetingId)
-          .where('lane', 'in', lanes)
+          .where('lane', 'in', reread)
           .orderBy('startMs')
           .execute();
-        const liveTimed = live.map((s) => ({
-          id: s.id,
-          lane: s.lane,
+        const timed = existing.map((s) => ({
+          ...s,
           startMs: Number(s.startMs),
           endMs: Number(s.endMs),
         }));
         // Echo (the other lane heard through the mic) stays echo: a new `me` segment mostly
         // inside live echo is flagged too, so it never becomes a citation.
-        const echo = liveTimed.filter((_, i) => (live[i]?.flags ?? []).includes('echo'));
-        for (const s of fresh) {
+        const echo = timed.filter((s) => s.lane === 'me' && (s.flags ?? []).includes('echo'));
+        for (const s of candidates) {
           if (s.lane !== 'me') continue;
           const covered = echo.reduce(
             (n, e) => n + Math.max(0, Math.min(e.endMs, s.endMs) - Math.max(e.startMs, s.startMs)),
@@ -235,6 +243,17 @@ export function retranscribeTask(deps: {
           );
           if (covered * 2 > s.endMs - s.startMs) s.flags = ['echo'];
         }
+        // A successful call may return only part of the lane's speech. Preserve the whole
+        // existing lane so its segments, citations and speaker clusters stay consistent.
+        const lanes = reread.filter((lane) => {
+          const before = timed.filter(
+            (s) => s.lane === lane && !(s.flags ?? []).includes('echo') && hasSpeech(s.text),
+          );
+          const after = candidates.filter((s) => s.lane === lane && !s.flags.includes('echo'));
+          return coversSpeech(before, after);
+        });
+        const live = timed.filter((s) => lanes.includes(s.lane));
+        const fresh = candidates.filter((s) => lanes.includes(s.lane));
         const spoken = (texts: { text: string; echo: boolean }[]) =>
           texts.filter((t) => !t.echo).map((t) => t.text);
         const change = transcriptChange(
@@ -244,18 +263,24 @@ export function retranscribeTask(deps: {
 
         if (change < MATERIAL_CHANGE) {
           // Same words: keep the live segments (and their IDs); only name the live clusters.
-          return { replaced: false, change, named: await nameLiveClusters(tx, meetingId) };
+          return {
+            replaced: false,
+            change,
+            named: await nameLiveClusters(tx, meetingId),
+            laneCount: lanes.length,
+            segmentCount: fresh.length,
+          };
         }
 
         await storeSegments(tx, fresh, () => `spc_${newUlid()}`);
-        const ids = mapSegmentIds(liveTimed, fresh);
+        const ids = mapSegmentIds(live, fresh);
         // Citations first (NO ACTION foreign key): each old ID points to its new segment.
         const cites = await tx
           .selectFrom('citations')
           .select(['id', 'summaryItemId', 'segmentId'])
           .where('meetingId', '=', meetingId)
           .execute();
-        const replaced = new Set(liveTimed.map((s) => s.id));
+        const replaced = new Set(live.map((s) => s.id));
         // Citations of lanes that were not re-read stay as they are.
         const kept = new Set(
           cites
@@ -296,14 +321,14 @@ export function retranscribeTask(deps: {
             .where('id', '=', q.id)
             .execute();
         }
-        if (liveTimed.length > 0) {
+        if (live.length > 0) {
           await tx
             .deleteFrom('transcriptSegments')
             .where('meetingId', '=', meetingId)
             .where(
               'id',
               'in',
-              liveTimed.map((s) => s.id),
+              live.map((s) => s.id),
             )
             .execute();
         }
@@ -323,7 +348,7 @@ export function retranscribeTask(deps: {
           const label = labelOfNew.get(ids.get(s.id) ?? '');
           if (person == null || label === undefined) continue;
           const v = votes.get(label) ?? new Map<string, number>();
-          v.set(person, (v.get(person) ?? 0) + Number(s.endMs) - Number(s.startMs));
+          v.set(person, (v.get(person) ?? 0) + s.endMs - s.startMs);
           votes.set(label, v);
         }
         await tx
@@ -361,7 +386,13 @@ export function retranscribeTask(deps: {
           { workspaceId, meetingId, reason: 'batch' },
           { jobKey: summarizeJobKey(meetingId, 'batch') },
         );
-        return { replaced: true, change, named: count };
+        return {
+          replaced: true,
+          change,
+          named: count,
+          laneCount: lanes.length,
+          segmentCount: fresh.length,
+        };
       });
       if (outcome === null) return;
       log.log('batch.done', {
@@ -369,8 +400,8 @@ export function retranscribeTask(deps: {
         status: outcome.replaced ? 'replaced' : 'kept',
         // Per mille of words that changed (log fields are numbers and allow-listed names).
         changeCount: Math.round(outcome.change * 1000),
-        laneCount: lanes.length,
-        segmentCount: fresh.length,
+        laneCount: outcome.laneCount,
+        segmentCount: outcome.segmentCount,
         namedCount: outcome.named,
       });
     },

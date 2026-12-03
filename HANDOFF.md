@@ -6,7 +6,7 @@ pointer to where the full detail lives — the linked document stays the source 
 
 | Field | Value |
 |---|---|
-| Last updated | 2026-12-02 (Anirudh, Codex, Meet participant naming in live and saved transcripts) |
+| Last updated | 2026-12-03 (Anirudh, Codex, implementation audit and batch transcript preservation) |
 | Updated by | Anirudh (Codex) |
 | Repository | [anirudhbhatia-1/meetyou](https://github.com/anirudhbhatia-1/meetyou) — branches `main`, `anirudh`, `Gauravbro` |
 | Current stage | **Stage 4** complete in code; 2026-11-09 audit fixes landed; Stage-5 hardening planned (AUDIT §4); real Chrome/Meet checks pending (§7) |
@@ -208,6 +208,11 @@ Gaurav's S3-07..S3-11 — Gaurav should not start them).** **Stage 4 is complete
 ## 9. Session log
 
 Newest first. One entry per working session (either person).
+
+### 2026-12-03 — Anirudh (Codex) — Implementation audit and batch transcript preservation
+
+[Stage-by-stage findings and verification](docs/AUDIT-2026-12-03.md) cover the completed plan and partial alpha, calendar and bot work. Batch transcription now retains a lane's existing segments and citations when the provider returns empty or severely truncated output. QA and independent code review checked the integrated fix with synthetic data. The final `pnpm check` passed (841 tests with Redis), both builds passed, and the separate bot suite passed 15 tests. The change awaits human PR review. Highest-priority open work concerns durable gateway finalization, audio recovery after restart, and writes during gateway takeover. The historical 12-minute meeting was not accessed.
+
 
 ### 2026-12-02 — Anirudh (Codex) — Meet participant names
 

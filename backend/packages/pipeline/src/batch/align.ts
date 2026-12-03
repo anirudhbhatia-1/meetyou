@@ -16,6 +16,41 @@ export interface TimedSegment {
 const overlap = (a: { startMs: number; endMs: number }, b: { startMs: number; endMs: number }) =>
   Math.max(0, Math.min(a.endMs, b.endMs) - Math.max(a.startMs, b.startMs));
 
+type SpeechRange = Pick<TimedSegment, 'startMs' | 'endMs'> & { text: string };
+
+/** Allow for STT timestamp drift while requiring most of each spoken segment to survive. */
+const MIN_SPEECH_COVERAGE = 0.8;
+
+export function coversSpeech(
+  previous: readonly SpeechRange[],
+  next: readonly SpeechRange[],
+): boolean {
+  const previousWordCount = words(previous.map((s) => s.text)).length;
+  const nextWordCount = words(next.map((s) => s.text)).length;
+  if (nextWordCount === 0) return false;
+  // Only reject substantial word loss here, since a correction can merge words or remove fillers.
+  if (previousWordCount >= 8 && nextWordCount * 2 < previousWordCount) return false;
+
+  const ranges = [...next].sort((a, b) => a.startMs - b.startMs);
+  return previous.every((old) => {
+    const duration = old.endMs - old.startMs;
+    if (duration === 0) {
+      return ranges.some((range) => range.startMs <= old.startMs && range.endMs >= old.startMs);
+    }
+    let coveredMs = 0;
+    let coveredThrough = old.startMs;
+    for (const range of ranges) {
+      if (range.startMs >= old.endMs) break;
+      const start = Math.max(coveredThrough, range.startMs);
+      const end = Math.min(old.endMs, range.endMs);
+      if (start >= end) continue;
+      coveredMs += end - start;
+      coveredThrough = end;
+    }
+    return coveredMs >= duration * MIN_SPEECH_COVERAGE;
+  });
+}
+
 /**
  * Old segment → the new segment of the same lane that overlaps it most (nearest by midpoint when
  * none overlaps). Every old ID with any new segment on its lane gets a target.
@@ -145,6 +180,10 @@ const words = (texts: readonly string[]) =>
     .normalize('NFKC')
     .toLowerCase()
     .match(/[\p{L}\p{M}\p{N}]+/gu) ?? [];
+
+export function hasSpeech(text: string): boolean {
+  return words([text]).length > 0;
+}
 
 /**
  * Share of words that differ between two transcripts, ignoring order (0 = same words, 1 = none
