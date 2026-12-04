@@ -6,7 +6,7 @@ pointer to where the full detail lives — the linked document stays the source 
 
 | Field | Value |
 |---|---|
-| Last updated | 2026-12-04 (Anirudh, Claude Code, Settings columns, sidebar icon rail, compact landing header) |
+| Last updated | 2026-12-04 (Anirudh, Codex + Claude Code, landing page refinement after compact header) |
 | Updated by | Anirudh (Codex) |
 | Repository | [anirudhbhatia-1/meetyou](https://github.com/anirudhbhatia-1/meetyou) — branches `main`, `anirudh`, `Gauravbro` |
 | Current stage | **Stage 4** complete in code; 2026-11-09 audit fixes landed; Stage-5 hardening planned (AUDIT §4); real Chrome/Meet checks pending (§7) |
@@ -208,6 +208,24 @@ Gaurav's S3-07..S3-11 — Gaurav should not start them).** **Stage 4 is complete
 ## 9. Session log
 
 Newest first. One entry per working session (either person).
+
+### 2026-12-04 — Anirudh (Codex) — Landing page refinement
+
+Reviewed the signed-out page against commit 791385a at 1440, 768 and 375 px in both themes.
+The hero distinguishes library sign-in from private tester access to the extension. The sample
+retains its Hinglish excerpt, and each FAQ row now has a visible open/close indicator. Revised
+the Hindi FAQ to describe supported speech without promising per-user script conversion.
+The Features disclosure distinguishes hover from explicit activation so pointer departure
+can dismiss a hover preview without hiding a panel someone is navigating by keyboard.
+Tabbing into the pinned footer reveals the focused control above the page sheet.
+
+Signed-out OAuth redirects and signed-in mock routes passed browser checks. Keyboard focus,
+reduced motion, sampled text contrast and all six requested layouts passed. At 375 px the hero
+actions share a row and the transcript excerpt begins in the first viewport. The web production
+build and `pnpm check` passed (846 tests with local Redis). Live Google sign-in remains manual.
+Codex hit its usage limit before re-running its browser checks on the final state; Claude Code
+re-ran them (Features hover preview, click to pin, click outside, Enter/Tab/Esc, FAQ chevrons,
+Tab into the pinned footer, 375 px hero, dark mode, no console errors) and `pnpm check`: all pass.
 
 ### 2026-12-04 — Anirudh (Claude Code) — Floating landing header with a Features menu
 

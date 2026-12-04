@@ -354,20 +354,18 @@ short sign-in card). **Body**, on the sheet:
   (hidden under 861 px); the account action on the right, primary: "Sign in with Google" or "Open
   your library". Section targets scroll to 84 px below the top so the pill does not cover them.
 - **Features menu:** a disclosure (button with `aria-expanded`, not an ARIA menu) that opens on
-  mouse hover (closes 160 ms after the pointer leaves), on click, Enter or Space; Esc returns
+  mouse hover (a hover preview closes 160 ms after pointer exit), on click, Enter or Space;
+  explicit activation or moving keyboard focus into the panel keeps it open until dismissed; Esc returns
   focus to the button; a click outside or focus leaving closes it. A compact 620 px panel centred under
   the pill: four rows, each a 40 × 36 Moonrise tile with an 18 px icon, a 14 px title and one 13 px line, that scroll to the
   section showing them (Notes with sources → sample; Live transcript and Your notes lead → How it
   works; Your recordings → Privacy), with a 3 px accent bar on hover/focus; and a featured card
-  "Ask this meeting" **New** with a small picture of a question and a cited answer, "Ask about one
-  meeting and get answers that point to the transcript." → Try it in your library. Fades in over
+  "Ask this meeting" **New** with a small picture of a question and a cited answer, a prompt to choose a meeting and open Ask → Open your meetings. Fades in over
   160 ms (none with reduced motion).
 - **Hero:** kicker "Bot-free notes for Google Meet"; H1 "Meeting notes that understand
-  *Hinglish*"; "Nothing joins your call. Zeno records Google Meet from your Chrome and links every
-  decision and action item back to what was said."; primary **Sign in with Google** (signed in:
-  **Open your library**) and secondary **Explore sample notes** (scrolls to the sample); "Zeno is in
-  testing: the Chrome extension isn't on the Chrome Web Store yet, so testers get it from the Zeno
-  team." until a store link exists (`CHROME_STORE_URL`).
+  *Hinglish*"; "Nothing joins your call. Zeno records Google Meet from Chrome and links
+  notes to the transcript."; primary **Sign in with Google** (signed in:
+  **Open your library**) and secondary **Explore sample notes** (scrolls to the sample); "Google sign-in opens your library. The Zeno team provides the Chrome extension to private testers." until a store link exists (`CHROME_STORE_URL`).
 - **Sample meeting card** "Launch planning", captioned "Said in Hinglish, noted in English.": two
   notes (Decision, Action item), each with a
   timestamp button (`aria-pressed`, controls the excerpt) that swaps the transcript excerpt below
@@ -377,7 +375,7 @@ short sign-in card). **Body**, on the sheet:
 - **Privacy** "Your recordings, your choice": three facts (7-day default, 30 days or deletion once
   notes are ready; Zeno never trains AI models on your meetings; export or delete any meeting) →
   Open settings. Signed out, library links start sign-in and return to that screen.
-- **Questions:** five collapsed `<details>` rows (Does anything join my call? · Do others in the
+- **Questions:** five collapsed `<details>` rows with a trailing disclosure chevron (Does anything join my call? · Do others in the
   call need to agree? · Who can see my recordings? · Does it work for Hindi and Hinglish? · Is it
   free?) with one- or two-sentence factual answers. The consent answer says Zeno posts no notice,
   so the user tells everyone first (the Meet chat notice is off, §9 2026-11-09).

@@ -30,7 +30,7 @@ const FEATURES: { section: string; title: string; text: string; icon: IconName }
   {
     section: 'lp-sample',
     title: 'Notes with sources',
-    text: 'Every decision and action item links to what was said.',
+    text: 'Follow citations back to the transcript.',
     icon: 'square-check',
   },
   {
@@ -48,7 +48,7 @@ const FEATURES: { section: string; title: string; text: string; icon: IconName }
   {
     section: 'lp-privacy',
     title: 'Your recordings',
-    text: 'Deleted after 7 days by default, or sooner.',
+    text: 'Choose how long to keep audio and video.',
     icon: 'shield',
   },
 ];
@@ -57,7 +57,7 @@ const FEATURES: { section: string; title: string; text: string; icon: IconName }
 const FAQ = [
   {
     q: 'Does anything join my call?',
-    a: 'No. Zeno runs in your Chrome and records your microphone and the Meet tab. No bot joins, and nobody else in the call sees Zeno.',
+    a: 'The Chrome extension records from your microphone and Meet tab without sending a bot to the call.',
   },
   {
     q: 'Do others in the call need to agree?',
@@ -65,11 +65,11 @@ const FAQ = [
   },
   {
     q: 'Who can see my recordings?',
-    a: 'Only you, signed in with your Google account. You can export or delete any meeting.',
+    a: 'Sign in with your Google account to access your own recordings in the library. You can export or delete meetings there.',
   },
   {
     q: 'Does it work for Hindi and Hinglish?',
-    a: 'Yes. English, Hindi and Hinglish, even mixed in one sentence. Hindi shows in Roman script unless you choose Devanagari in Settings.',
+    a: 'Yes. Zeno supports English, Hindi and Hinglish, including switching languages mid-sentence.',
   },
   {
     q: 'Is it free?',
@@ -143,26 +143,24 @@ function accountAction(props: LandingProps, size: 'md' | 'lg') {
  * Esc, a click outside or moving focus away closes it.
  */
 function FeaturesMenu({ auth }: { auth: LandingProps }) {
-  const [open, setOpen] = useState(false);
+  const [openedBy, setOpenedBy] = useState<'hover' | 'activation' | null>(null);
+  const open = openedBy !== null;
   const item = useRef<HTMLLIElement>(null);
   const button = useRef<HTMLButtonElement>(null);
   const closeTimer = useRef<number | undefined>(undefined);
-  // A hover that opened the menu must not let the following click close it again.
-  const openedByHover = useRef(false);
-
   const cancelClose = () => window.clearTimeout(closeTimer.current);
   useEffect(() => cancelClose, []);
   useEffect(() => {
     if (!open) return;
     const outside = (e: PointerEvent) => {
-      if (!item.current?.contains(e.target as Node)) setOpen(false);
+      if (!item.current?.contains(e.target as Node)) setOpenedBy(null);
     };
     document.addEventListener('pointerdown', outside);
     return () => document.removeEventListener('pointerdown', outside);
   }, [open]);
 
   const go = (section: string) => {
-    setOpen(false);
+    setOpenedBy(null);
     scrollToSection(section);
   };
 
@@ -173,24 +171,28 @@ function FeaturesMenu({ auth }: { auth: LandingProps }) {
       onPointerEnter={(e) => {
         if (e.pointerType !== 'mouse') return;
         cancelClose();
-        // Read the latest state in the updater: a click can follow before React re-renders.
-        setOpen((was) => {
-          if (!was) openedByHover.current = true;
-          return true;
-        });
+        setOpenedBy((current) => current ?? 'hover');
       }}
       onPointerLeave={(e) => {
         if (e.pointerType !== 'mouse') return;
-        closeTimer.current = window.setTimeout(() => setOpen(false), 160);
+        closeTimer.current = window.setTimeout(
+          () => setOpenedBy((current) => (current === 'hover' ? null : current)),
+          160,
+        );
+      }}
+      onFocusCapture={(e) => {
+        if (!button.current?.contains(e.target)) {
+          setOpenedBy((current) => (current === 'hover' ? 'activation' : current));
+        }
       }}
       onKeyDown={(e) => {
         if (e.key === 'Escape' && open) {
-          setOpen(false);
+          setOpenedBy(null);
           button.current?.focus();
         }
       }}
       onBlur={(e) => {
-        if (!item.current?.contains(e.relatedTarget as Node | null)) setOpen(false);
+        if (!item.current?.contains(e.relatedTarget as Node | null)) setOpenedBy(null);
       }}
     >
       <button
@@ -199,13 +201,12 @@ function FeaturesMenu({ auth }: { auth: LandingProps }) {
         className="lp-menu-button"
         aria-expanded={open}
         aria-controls="lp-features"
-        onClick={() => {
-          if (openedByHover.current) {
-            openedByHover.current = false;
-            setOpen(true);
-            return;
-          }
-          setOpen((was) => !was);
+        onClick={(e) => {
+          // A pointer click can pin the disclosure it just opened by hovering.
+          const pointerClick = e.detail > 0;
+          setOpenedBy((current) =>
+            current === null || (current === 'hover' && pointerClick) ? 'activation' : null,
+          );
         }}
       >
         Features <Icon name="chevron-down" size={14} />
@@ -238,10 +239,10 @@ function FeaturesMenu({ auth }: { auth: LandingProps }) {
             Ask this meeting <span className="lp-menu-new">New</span>
           </p>
           <p className="lp-menu-desc">
-            Ask about one meeting and get answers that point to the transcript.
+            Choose a meeting in your library and open Ask for answers linked to the transcript.
           </p>
           <GoLink auth={auth} to={{ screen: 'meetings' }}>
-            Try it in your library <Icon name="chevron-right" size={14} />
+            Open your meetings <Icon name="chevron-right" size={14} />
           </GoLink>
         </div>
       </div>
@@ -260,7 +261,7 @@ function SampleNotes() {
           Launch planning
         </h2>
         <p id="lp-sample-help" className="lp-muted">
-          Said in Hinglish, noted in English. Choose a timestamp to see what was said.
+          Said in Hinglish, noted in English. Pick a timestamp.
         </p>
       </header>
       <ul className="lp-notes">
@@ -337,6 +338,7 @@ function useScrolled() {
 
 export function Landing(props: LandingProps) {
   const footer = usePinnedFooter();
+  const sheet = useRef<HTMLDivElement>(null);
   const scrolled = useScrolled();
   return (
     <div className="lp">
@@ -360,7 +362,7 @@ export function Landing(props: LandingProps) {
           <div className="lp-nav-end">{accountAction(props, 'md')}</div>
         </nav>
       </header>
-      <div className="lp-sheet">
+      <div className="lp-sheet" ref={sheet}>
         <main>
           <section className="lp-wrap lp-hero" aria-labelledby="lp-title">
             <div className="lp-intro">
@@ -369,8 +371,8 @@ export function Landing(props: LandingProps) {
                 <span>Meeting notes</span> that understand <em>Hinglish</em>
               </h1>
               <p className="lp-lede">
-                Nothing joins your call. Zeno records Google Meet from your Chrome and links every
-                decision and action item back to what was said.
+                Nothing joins your call. Zeno records Google Meet from Chrome and links notes to the
+                transcript.
               </p>
               {!props.signedIn && props.failed && (
                 <Banner tone="error">Sign-in didn&rsquo;t finish. Try signing in again.</Banner>
@@ -382,11 +384,9 @@ export function Landing(props: LandingProps) {
                 </Button>
               </div>
               <p className="lp-muted">
+                {!props.signedIn && 'Google sign-in opens your library. '}
                 {CHROME_STORE_URL === null ? (
-                  <>
-                    Zeno is in testing: the Chrome extension isn&rsquo;t on the Chrome Web Store
-                    yet, so testers get it from the Zeno team.
-                  </>
+                  <>The Zeno team provides the Chrome extension to private testers.</>
                 ) : (
                   <a href={CHROME_STORE_URL}>Get the Chrome extension</a>
                 )}
@@ -457,7 +457,10 @@ export function Landing(props: LandingProps) {
             <div className="lp-faq">
               {FAQ.map((item) => (
                 <details key={item.q}>
-                  <summary>{item.q}</summary>
+                  <summary>
+                    {item.q}
+                    <Icon name="chevron-down" size={18} />
+                  </summary>
                   <p>{item.a}</p>
                 </details>
               ))}
@@ -470,6 +473,13 @@ export function Landing(props: LandingProps) {
         ref={footer.ref}
         className={footer.pinned ? 'lp-end lp-end-pinned' : 'lp-end'}
         aria-labelledby="lp-end-title"
+        onFocus={(e) => {
+          if (!footer.pinned || !sheet.current || !e.target.matches(':focus-visible')) return;
+          // The focused link can already be in the viewport while still covered by the sheet.
+          const coveredBy =
+            sheet.current.getBoundingClientRect().bottom - e.target.getBoundingClientRect().top;
+          if (coveredBy >= 0) window.scrollBy({ top: coveredBy + 8, behavior: 'instant' });
+        }}
       >
         <div className="lp-wrap lp-end-in">
           <div className="lp-end-cta">

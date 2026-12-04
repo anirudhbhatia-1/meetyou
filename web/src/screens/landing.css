@@ -1,4 +1,4 @@
-/* Landing page uses the app palette, with Moonrise reserved for the final wordmark. */
+/* Landing page uses the app palette, including Moonrise in the feature menu and wordmark. */
 .lp {
   min-height: 100vh;
   background: var(--paper);
@@ -290,8 +290,8 @@
   display: grid;
   grid-template-columns: minmax(0, 0.92fr) minmax(0, 1.08fr);
   align-items: center;
-  gap: clamp(36px, 6vw, 84px);
-  padding-block: clamp(56px, 8vw, 108px);
+  gap: clamp(32px, 5vw, 72px);
+  padding-block: clamp(44px, 6vw, 84px) clamp(56px, 7vw, 100px);
 }
 .lp-intro,
 .lp-section-head {
@@ -479,10 +479,23 @@
 .lp-faq summary {
   display: flex;
   align-items: center;
+  justify-content: space-between;
+  gap: 16px;
   min-height: 52px;
+  list-style: none;
   font-weight: 600;
   color: var(--ink);
   cursor: pointer;
+}
+.lp-faq summary::-webkit-details-marker {
+  display: none;
+}
+.lp-faq summary svg {
+  flex: none;
+  color: var(--olive-ink);
+}
+.lp-faq details[open] summary svg {
+  transform: rotate(180deg);
 }
 .lp-faq details p {
   margin: 0 0 16px;
@@ -686,11 +699,19 @@
     font-size: 20px;
   }
   .lp-hero {
-    gap: 28px;
-    padding-block: 30px 40px;
+    gap: 24px;
+    padding-block: 20px 36px;
   }
   .lp-intro {
-    gap: 14px;
+    gap: 12px;
+  }
+  .lp-hero .lp-ctas {
+    width: 100%;
+    gap: 8px;
+  }
+  .lp-hero .lp-ctas .btn-lg {
+    padding-inline: 8px;
+    font-size: 14px;
   }
   .lp-sample-head {
     padding-bottom: 12px;

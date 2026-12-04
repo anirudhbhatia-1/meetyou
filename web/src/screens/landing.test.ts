@@ -13,7 +13,8 @@ describe('landing page', () => {
 
     expect(html).toContain('Explore sample notes');
     expect(html).toContain('Sign in with Google');
-    expect(html).toContain('isn’t on the Chrome Web Store yet');
+    expect(html).toContain('Google sign-in opens your library.');
+    expect(html).toContain('The Zeno team provides the Chrome extension to private testers.');
     // In the hero, sign-in is the primary action and the sample is the secondary one.
     const hero = html.slice(html.indexOf('id="lp-title"'), html.indexOf('id="lp-sample"'));
     expect(hero.indexOf('btn-primary')).toBeGreaterThan(-1);
@@ -29,6 +30,8 @@ describe('landing page', () => {
 
     expect(html.match(/<details>/g)).toHaveLength(5);
     expect(html).not.toContain('<details open');
+    expect(html).toContain('including switching languages mid-sentence.');
+    expect(html).toContain('access your own recordings in the library.');
     for (const question of [
       'Does anything join my call?',
       'Do others in the call need to agree?',
@@ -36,7 +39,9 @@ describe('landing page', () => {
       'Does it work for Hindi and Hinglish?',
       'Is it free?',
     ]) {
-      expect(html).toContain(`<summary>${question}</summary>`);
+      expect(html).toMatch(
+        new RegExp(`<summary>${question.replace('?', '\\?')}<svg[^>]*aria-hidden="true"`),
+      );
     }
   });
 
@@ -51,6 +56,8 @@ describe('landing page', () => {
       expect(html).toContain(title);
     }
     expect(html).toContain('Ask this meeting');
+    expect(html).toContain('Choose a meeting in your library and open Ask');
+    expect(html).toContain(`href="${href({ screen: 'meetings' })}">Open your meetings`);
   });
 
   it('links signed-in users to the library and its main destinations', () => {
