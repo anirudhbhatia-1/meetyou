@@ -6,7 +6,7 @@ pointer to where the full detail lives — the linked document stays the source 
 
 | Field | Value |
 |---|---|
-| Last updated | 2026-12-03 (Anirudh, Codex, implementation audit and batch transcript preservation) |
+| Last updated | 2026-12-04 (Anirudh, Claude Code, landing page with sample notes) |
 | Updated by | Anirudh (Codex) |
 | Repository | [anirudhbhatia-1/meetyou](https://github.com/anirudhbhatia-1/meetyou) — branches `main`, `anirudh`, `Gauravbro` |
 | Current stage | **Stage 4** complete in code; 2026-11-09 audit fixes landed; Stage-5 hardening planned (AUDIT §4); real Chrome/Meet checks pending (§7) |
@@ -208,6 +208,24 @@ Gaurav's S3-07..S3-11 — Gaurav should not start them).** **Stage 4 is complete
 ## 9. Session log
 
 Newest first. One entry per working session (either person).
+
+### 2026-12-04 — Anirudh (Claude Code, continuing Codex) — Shorter landing page with sample notes
+
+Codex rewrote the landing page; Claude Code finished it.
+- **Page:** four parts instead of nine. A hero with **Explore sample notes**, a sample meeting
+  whose timestamps swap the transcript excerpt, How it works in three steps, Privacy, and the
+  closing footer.
+- **Removed:** the Features, Hinglish and FAQ sections and the feature cards.
+- **Tap targets:** the wordmark and footer links are now 44 px. The header account button is 44
+  px on touch screens.
+- **Docs:** DESIGN §7.6 describes the page body, and the footer text matches the code.
+- **Checks:** in the browser, signed in at `#/welcome` and signed out at `/` after Sign out.
+  Timestamps, section buttons and library links work, with no console errors and no sideways
+  scroll at 375 px. Web typecheck, lint, 72 tests and the build pass.
+- **Also found yesterday:** the gateway now keeps one replica (Azure scaled it to zero mid-call),
+  and the batch pass keeps the live transcript when its result is thin. Both are deployed.
+- **Open:** the 0.71× slow audio capture on the 2026-12-02 12-minute call. Codex worked on branches
+  of its own; this work was moved to `anirudh`.
 
 ### 2026-12-03 — Anirudh (Codex) — Implementation audit and batch transcript preservation
 

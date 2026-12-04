@@ -331,15 +331,33 @@ where required." + link to a short explainer. **Continue** disabled until checke
 "Join a Google Meet call and press Start." · 3-step illustration (join → Start → notes) ·
 **Close this tab**.
 
-### 7.6 Landing page closing footer (web root, 2026-12-02)
-Anirudh asked for an end like two reference sites (a curtain-reveal dark footer; a giant wordmark
+### 7.6 Landing page (web root; body 2026-12-04, closing footer 2026-12-02)
+Shown signed out at the site root and signed in at `#/welcome` (a deep link signed out keeps the
+short sign-in card). **Body**, on the sheet:
+- **Header:** the wordmark; section buttons Sample notes · How it works · Privacy (hidden under
+  861 px); the account action: "Sign in with Google" (secondary) or "Open your library".
+- **Hero:** kicker "Bot-free notes for Google Meet"; H1 "Meeting notes that understand
+  *Hinglish*"; "Zeno records your Google Meet calls from Chrome and links decisions and action items
+  back to the transcript."; primary **Explore sample notes** (scrolls to the sample); "The extension
+  isn't listed on the Chrome Web Store yet." until a store link exists (`CHROME_STORE_URL`).
+- **Sample meeting card** "Launch planning": two notes (Decision, Action item), each with a
+  timestamp button (`aria-pressed`, controls the excerpt) that swaps the transcript excerpt below
+  (speaker · time, the Hinglish line, `lang="hi-Latn"`). Synthetic content only.
+- **How it works:** Start from your Meet tab · Jot down what matters · Review the meeting
+  (→ View your meetings).
+- **Privacy** "Your recordings, your choice": 7-day default, 30 days or delete once notes are
+  ready, export and delete (→ Open settings). Signed out, library links start sign-in and return
+  to that screen.
+- Every link and button is at least 44 px tall on touch screens.
+
+**Closing footer.** Anirudh asked for an end like two reference sites (a curtain-reveal dark footer; a giant wordmark
 across the bottom). The page above is a sheet with 36 px rounded bottom corners (24 px under
 861 px) and a hairline edge; the footer (`night` tokens, §5.1) sits beneath it. Where the whole
 footer fits on screen (≥ 861 px wide and ≥ 760 px tall) it is `position: sticky; bottom: 0` under
 the sheet, so the sheet lifts off it as you scroll; elsewhere it is a normal block. Contents: the
 closing call to action ("Stop typing through your meetings." in Newsreader, a dashed connector,
-"Join your next Meet call, press Start, and read it here after." and the primary button, light on
-night); link columns (On this page, Your library, Languages); "© 2026 Zeno" and "Bot-free meeting
+then "Sign in with Google to open your meeting library." with **Sign in with Google**, or signed in
+"Your transcripts and notes are in your library." with **Open your library**, light on night); link columns (On this page, Your library, Languages); "© 2026 Zeno" and "Bot-free meeting
 notes for Google Meet"; then **Zeno** across the width in DM Sans 600 with Moonrise gradient fill
 (`min(27vw, 36vh, 400px)`, 30vw on phones, decorative and hidden from screen readers). No motion
 beyond scrolling; focus rings use `night-mark-to`.

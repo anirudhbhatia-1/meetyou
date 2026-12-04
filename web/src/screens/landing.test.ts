@@ -1,16 +1,33 @@
-import { describe, expect, it } from 'vitest';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { describe, expect, it, vi } from 'vitest';
 
-import { href, parseRoute } from '../lib/router.ts';
-import { LANDING_FEATURES } from './Landing.tsx';
+import { href } from '../lib/router.ts';
+import { Landing } from './Landing.tsx';
 
 describe('landing page', () => {
-  it('links every feature to a library screen that exists', () => {
-    for (const feature of LANDING_FEATURES) {
-      const target = href(feature.link.to);
-      // An unknown hash falls back to Home; a feature link must never do that silently.
-      expect(parseRoute(target)).toEqual(feature.link.to);
-      expect(feature.link.to.screen).not.toBe('home');
-      expect(feature.link.to.screen).not.toBe('welcome');
-    }
+  it('renders sample notes with an initially visible source before sign-in', () => {
+    const html = renderToStaticMarkup(
+      createElement(Landing, { signedIn: false, failed: false, busy: false, onSignIn: vi.fn() }),
+    );
+
+    expect(html).toContain('Explore sample notes');
+    expect(html).toContain('Sign in with Google');
+    expect(html).toContain('isn’t listed on the Chrome Web Store yet');
+    expect(html).toContain('aria-controls="lp-source" aria-pressed="true">04:12');
+    expect(html).toContain('aria-controls="lp-source" aria-pressed="false">04:28');
+    expect(html).toContain('id="lp-source"');
+    expect(html).toContain('Rollout next sprint mein rakhte hain');
+  });
+
+  it('links signed-in users to the library and its main destinations', () => {
+    const html = renderToStaticMarkup(createElement(Landing, { signedIn: true }));
+
+    expect(html).toContain('Open your library');
+    expect(html).not.toContain('Sign in with Google');
+    expect(html).toContain(`href="${href({ screen: 'home' })}">Open your library`);
+    expect(html).toContain(`href="${href({ screen: 'meetings' })}">Meetings`);
+    expect(html).toContain(`href="${href({ screen: 'actions' })}">Action items`);
+    expect(html).toContain(`href="${href({ screen: 'settings' })}">Settings`);
   });
 });
