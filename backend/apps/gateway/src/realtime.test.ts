@@ -137,7 +137,7 @@ function record(overrides: Partial<SessionRecord> = {}): SessionRecord {
 async function registryContract(make: () => Promise<SessionRegistry>): Promise<void> {
   const registry = await make();
   try {
-    const r = record({ keyterms: [] });
+    const r = record({ keyterms: [], language: 'hinglish' });
     expect(await registry.get(r.sessionId)).toBeNull();
     await registry.create(r);
     expect(await registry.get(r.sessionId)).toEqual(r);
@@ -485,9 +485,11 @@ describe('production stream path (JWT + Postgres, S2-04/S2-05/S2-07)', () => {
         });
         await sql`insert into glossary_terms (id, workspace_id, term)
                   values (${`gt_${newUlid()}`}, ${workspaceId}, 'Minutes')`.execute(tx);
+        // "What people speak" reaches the live STT stream (2026-12-04).
+        await tx.updateTable('userSettings').set({ transcriptLanguageMode: 'english' }).execute();
       });
       const streamTokens = new TokenService(await loadKeyRing([await generateSigningJwk('k1')]));
-      const opened: { keyterms?: readonly string[] }[] = [];
+      const opened: { keyterms?: readonly string[]; language?: string }[] = [];
       const updates: (readonly string[])[] = [];
       const stt = scriptedStt();
       const recordingStt: SttProvider = {
@@ -561,6 +563,7 @@ describe('production stream path (JWT + Postgres, S2-04/S2-05/S2-07)', () => {
       await expect(replay.opened).rejects.toThrow('401');
 
       expect(opened[0]?.keyterms).toEqual(['Minutes']);
+      expect(opened[0]?.language).toBe('english');
       // Names seen in the call reach the open stream as vocabulary updates (glossary first).
       expect(updates.at(-1)).toEqual(['Minutes', 'Neha', 'Neha K']);
       const rows = await env.db.inWorkspace(workspaceId, async (tx) => ({

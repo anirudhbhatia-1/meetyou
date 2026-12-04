@@ -1,9 +1,11 @@
 import WebSocket from 'ws';
 import { z } from 'zod';
 
+import { deepgramLanguage } from './deepgram-language.ts';
 import type {
   SttCapabilities,
   SttInput,
+  SttLanguageMode,
   SttOpenOptions,
   SttResult,
   SttStream,
@@ -56,10 +58,12 @@ export function deepgramStreamUrl(
   input: SttInput,
   diarize = false,
   keyterms: readonly string[] = [],
+  mode: SttLanguageMode = 'auto',
 ): string {
   const p = new URLSearchParams({
     model: 'nova-3',
-    language: 'multi',
+    // Monolingual only: `multi` cannot be limited to English and Hindi (deepgram-language.ts).
+    language: deepgramLanguage(mode),
     punctuate: 'true',
     smart_format: 'true',
     mip_opt_out: 'true',
@@ -77,8 +81,6 @@ export function deepgramStreamUrl(
     p.set('sample_rate', '16000');
     p.set('channels', '1');
   }
-  p.append('language_hint', 'hi');
-  p.append('language_hint', 'en');
   // FR-SPK-02: streaming diarization (`diarize` is deprecated; v2 is batch only). Speaker indices
   // are per stream. [Verify] whether diarization changes the per-minute price.
   if (diarize) p.set('diarize_model', 'latest');
@@ -124,7 +126,11 @@ function languageOf(alt: z.infer<typeof DgResults>['channel']['alternatives'][nu
   return best ?? alt.languages?.[0];
 }
 
-export function parseDeepgramMessage(raw: string): SttResult | null {
+/**
+ * `language` is the stream's monolingual code: Deepgram tags words with a language only under
+ * `language=multi`, so results without tags carry the requested one.
+ */
+export function parseDeepgramMessage(raw: string, language?: string): SttResult | null {
   let json: unknown;
   try {
     json = JSON.parse(raw);
@@ -135,13 +141,13 @@ export function parseDeepgramMessage(raw: string): SttResult | null {
   if (!parsed.success) return null;
   const alt = parsed.data.channel.alternatives[0];
   if (alt === undefined || alt.transcript.trim() === '') return null;
-  const language = languageOf(alt);
+  const tagged = languageOf(alt) ?? language;
   return {
     final: parsed.data.is_final === true,
     text: alt.transcript,
     startMs: Math.round(parsed.data.start * 1000),
     endMs: Math.round((parsed.data.start + parsed.data.duration) * 1000),
-    ...(language !== undefined ? { language } : {}),
+    ...(tagged !== undefined ? { language: tagged } : {}),
     words: alt.words.map((w) => ({
       text: w.punctuated_word ?? w.word,
       startMs: Math.round(w.start * 1000),
@@ -278,7 +284,13 @@ export function deepgramProvider(apiKey: string): SttStreamingProvider {
       handlers: SttStreamHandlers,
       options: SttOpenOptions = {},
     ): Promise<SttStream> {
-      const url = deepgramStreamUrl(input, options.diarize === true, options.keyterms ?? []);
+      const url = deepgramStreamUrl(
+        input,
+        options.diarize === true,
+        options.keyterms ?? [],
+        options.language,
+      );
+      const language = deepgramLanguage(options.language);
       const ws = new WebSocket(url, {
         headers: { Authorization: `Token ${apiKey}` },
         // A stalled handshake would otherwise leave the lane opening forever and block `end`.
@@ -309,7 +321,7 @@ export function deepgramProvider(apiKey: string): SttStreamingProvider {
         if (isBinary) return;
         const raw = data.toString();
         if (keyterms.handle(raw)) return;
-        const result = parseDeepgramMessage(raw);
+        const result = parseDeepgramMessage(raw, language);
         if (result !== null) handlers.onResult(result);
       });
       ws.on('error', () => undefined);

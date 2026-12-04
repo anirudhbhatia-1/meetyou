@@ -6,8 +6,8 @@ pointer to where the full detail lives — the linked document stays the source 
 
 | Field | Value |
 |---|---|
-| Last updated | 2026-12-04 (Anirudh, Codex + Claude Code, landing page refinement after compact header) |
-| Updated by | Anirudh (Codex) |
+| Last updated | 2026-12-04 (Anirudh, Claude Code, Deepgram language pinned to English/Hindi) |
+| Updated by | Anirudh (Claude Code) |
 | Repository | [anirudhbhatia-1/meetyou](https://github.com/anirudhbhatia-1/meetyou) — branches `main`, `anirudh`, `Gauravbro` |
 | Current stage | **Stage 4** complete in code; 2026-11-09 audit fixes landed; Stage-5 hardening planned (AUDIT §4); real Chrome/Meet checks pending (§7) |
 
@@ -208,6 +208,99 @@ Gaurav's S3-07..S3-11 — Gaurav should not start them).** **Stage 4 is complete
 ## 9. Session log
 
 Newest first. One entry per working session (either person).
+
+### 2026-12-04 — Anirudh (Claude Code) — Transcripts in Spanish or Japanese: Deepgram language pinned
+
+A staging `me`-lane line ("¿Me día habla, Daria?", probably "main Daria bol raha…") and other lines came out in Spanish or Japanese.
+**Cause** (from the code and Deepgram's docs, read 2026-12-04; no meeting data was read):
+- Live (`providers/src/stt/deepgram-streaming.ts`, then lines 60–81) and batch (`deepgram-batch.ts`, then lines 18–30) always sent `language=multi` with `language_hint=hi` and `language_hint=en`.
+- Since 2026-10-23 Deepgram's Nova-3 `multi` is a **55-language** model, Spanish and Japanese included. Hints only bias it: "Hints bias detection; they don't restrict it" ([language prompting](https://developers.deepgram.com/docs/nova-3-language-prompting)). No parameter limits `multi` to a set of languages, and `detect_language` is batch-only.
+- The "What people speak" setting (`user_settings.transcript_language_mode`) was saved by the web app and the extension but never read by the gateway or `meeting.retranscribe`.
+
+**Fix:** every mode pins a monolingual Nova-3 model, which cannot return another language:
+- English → `language=en`. Hindi, Hinglish and Auto → `language=hi`. No `language_hint`.
+- On MUCS Hinglish (ADR-0001 §4.2) batch `hi` scored 12.4 % spelling-insensitive and 23.6 % code-switch WER, against 11.5 % and 20.6 % for `multi`. So `hi` keeps English words, at a small cost.
+- New `stt/deepgram-language.ts` holds the mapping. `SttOpenOptions` and the batch options take `language`.
+- The gateway reads the setting at session start (new db helper `transcriptLanguageMode`). It is kept in the Redis session record (optional `language`; older records mean `auto`), so a takeover keeps it. The batch pass reads it when it runs.
+- Results without Deepgram language tags (monolingual responses have none) take the requested code, so segments are not stored as `und`.
+- Keyterms, `Configure`, diarization and `smart_format` work with monolingual Nova-3 per Deepgram's docs. ADR-0001 §6.1 is amended, and AGENTS §10 has a new pitfall line.
+- Tests cover each mode for live and batch (never `multi`, never hints), untagged results, the gateway passing the saved setting to `open`, the batch pass sending it, and the registry round trip. `pnpm check` passes.
+
+**Not verified / open:**
+- No Deepgram call was made. Streaming `hi` accuracy and what `hi` does with English-only speech on **Auto** (the default) are unmeasured. A fixture-audio run (synthetic English and Hinglish clips through live `hi` versus `en`) needs Anirudh's OK.
+- If English meetings on Auto suffer, the options are pinning Auto to `en` or asking users to pick English.
+- `DEEPGRAM_USD_PER_MINUTE` is still the multilingual price; monolingual may be cheaper [Verify].
+- The setting applies to new sessions after a gateway and worker deploy. Meetings already stored keep their text until they are re-transcribed.
+- `tools/stt-benchmark` still runs `multi`; it is a benchmark config and was left alone.
+- Not committed or pushed. Another session edits `pipeline/src/batch/task.ts` at the same time; this change only adds the language read and option near the `transcribe` call.
+
+### 2026-12-04 — Anirudh (Claude Code) — Remote speaker names in calls of three or more
+
+Anirudh's staging call (him, Gaurav, Lakshya) showed Lakshya's reply as "Gaurav Sankhla".
+**Cause** (from the code; the staging database is not reachable from this session, so the
+meeting's counts were not checked):
+- Names were given per diarization **cluster**: `nameClusters` named a whole cluster after
+  whoever had ≥ 60 % of its signal time. Live diarization of the mixed Meet audio often puts two
+  remote people in one cluster, and live labels restart with each provider stream, so one
+  cluster can hold several people. Everyone in it got the majority name.
+- A `speaker.active` signal covered its speaker for **15 s** (`MAX_TURN_MS`). The user's own
+  signals are dropped, so a reply right after the user's question still counted for the
+  previous remote speaker when the reply had no signal of its own.
+- The extension sent only the **first** marked tile (often the user's own) and only when a
+  turn **started**. Lakshya was missed while another tile was marked, and long turns were only
+  covered at the start.
+- The batch pass gave each batch cluster the name of the live speech mostly in it.
+
+**Fix:**
+- Pipeline (`batch/align.ts`, `batch/naming.ts`): names follow the signal line by line.
+  - A line is named when one person covers enough of it and others ≤ 20 %.
+  - Lines where several people were marked (a switch mid-line, overlap) stay unnamed
+    ("Speaker").
+  - A line with no signal takes a neighbour's name only when it is the same voice with ≤ 1 s
+    between them.
+  - Turns start 0.5 s before a signal and last at most 4 s or until the next signal.
+  - A cluster is named only when every line in it is that person. Otherwise named lines move to
+    a per-person cluster (`<voice>~<participant row>`); the rest stay unnamed.
+  - User renames and the two-person rule are kept.
+  - The batch pass carries live names line by line (`carryNames`).
+- Extension (`speaker-signal.ts`): reports every person who starts talking, then repeats the
+  signal every 2–3 s while they keep talking.
+- **No schema or event change.**
+
+**Tests:** 3-speaker calls in `align.test.ts` and `naming.test.ts` (PGlite): merged clusters,
+a switch mid-line, overlap, an unsignalled reply, user renames, the two-person rule. Plus the
+extension's heartbeat and self-tile-first case. Lint, dependency rules, typecheck and 868 tests
+pass (with local Redis). `format:check` fails only on `providers/src/providers.test.ts`, which
+another session was editing at the same time.
+
+**Then, same day (Anirudh: "build 1 and 2"):** more lines get a name.
+- **Split where the speaker changes:** a live or batch line in which Meet's mark moved from one
+  person to another is cut at the word where it moved (`splitAtSpeakerChanges`), each part named.
+  It stays whole when a word was marked for two people, when unmarked words sit at the switch,
+  when a part would be under 0.6 s, or when its text does not have one token per word. A citation
+  of the old line moves to the longest part; a saved question gets all parts.
+- **Learned voices (batch pass only):** batch diarization labels cover the whole file, so a voice
+  whose clearly marked lines are ≥ 90 % one person (≥ 2 lines, ≥ 3 s) is that person. Its
+  unmarked lines (short "haan", "yeah") get the name, and so do lines marked for several people
+  when that person was one of them (≥ 30 %). Live labels are never trusted (they restart per
+  stream). Only within one meeting; no voiceprints (FR-SPK-06). Staging has
+  `BATCH_TRANSCRIPTION = "on"`.
+- **Turns during overlap:** someone marked again within 4 s keeps their turn until that next mark,
+  even if someone else was marked meanwhile; before, the later mark took over, so overlap went
+  mostly to whoever was marked second.
+- **Tests:** word splits (two and three people, overlap, unmarked switch, tiny part), learned
+  voices (interjection, both sides of overlap, a voice not among the marked people, a voice that
+  held two people, live labels), and PGlite tests for a split with its citation and question and
+  for a batch interjection.
+  The full `pnpm check` passes (format, lint, dependency rules, typecheck, 879 tests with
+  local Redis).
+
+**Open:**
+- Not tried in a real Meet. Rebuild the extension (`build:dev`), deploy the worker, and repeat a
+  three-person call.
+- Meetings already named keep their old cluster names; only unnamed clusters are re-planned.
+- If the third person never appears in the roster and never gets a signal, the two-person rule
+  can still name them after the other person (unchanged).
 
 ### 2026-12-04 — Anirudh (Codex) — Landing page refinement
 

@@ -25,6 +25,7 @@ import { errorCode, log } from './log.ts';
 import { DEFAULT_PRE_SKIP, oggOpusFile, OggOpusWriter } from '@meetyou/storage';
 import {
   sessionKeyterms,
+  type SttLanguageMode,
   type SttProvider,
   type SttResult,
   type SttStream,
@@ -118,6 +119,7 @@ export class StreamSession {
   readonly #onEnded: (() => void) | undefined;
   readonly #onState: (patch: SessionPatch) => void;
   readonly #glossary: readonly string[];
+  readonly #language: SttLanguageMode;
   /** Participant names seen in this call, by lowercase name (never logged, AGENTS §7). */
   readonly #names = new Map<string, string>();
   #sttHealth: SttHealth = 'ok';
@@ -145,6 +147,8 @@ export class StreamSession {
     onState?: (patch: SessionPatch) => void;
     /** Workspace glossary for the STT provider. */
     keyterms?: readonly string[];
+    /** "What people speak": the STT provider transcribes only these languages. */
+    language?: SttLanguageMode;
     /** Names Meet showed before a takeover; they join the keyterms like names learned live. */
     names?: readonly string[];
     /** State recorded by an earlier instance (takeover after a crash, §6.2). */
@@ -162,6 +166,7 @@ export class StreamSession {
     this.meetingId = options.meetingId ?? options.sessionId;
     this.#onState = options.onState ?? (() => undefined);
     this.#glossary = options.keyterms ?? [];
+    this.#language = options.language ?? 'auto';
     for (const name of options.names ?? []) this.#learnName(name);
     this.#codec = options.resume?.codec ?? null;
     this.#needsBatch = options.resume?.needsBatch ?? false;
@@ -716,7 +721,7 @@ export class StreamSession {
             }
           },
         },
-        { diarize: lane === 'them', keyterms: this.#keyterms() },
+        { diarize: lane === 'them', keyterms: this.#keyterms(), language: this.#language },
       )
       .then((stream) => {
         stt.stream = stream;

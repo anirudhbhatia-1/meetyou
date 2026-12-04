@@ -134,10 +134,20 @@ Only the accuracy and latency criteria could be scored. The others need data we 
 
 | Role | Provider and configuration | Condition |
 |---|---|---|
-| **Live (both lanes)** | Deepgram Nova-3 streaming, `language=multi`, `language_hint=hi,en`, interim results, `mip_opt_out=true`, diarization on the `them` lane | Since 2026-11-05 (§0) |
-| **Post-meeting pass** | Deepgram Nova-3 pre-recorded, from the stored Opus lanes, with diarization | Since 2026-11-05; settings in S2-03 |
+| **Live (both lanes)** | Deepgram Nova-3 streaming, monolingual `language` from "What people speak" (English → `en`; Hindi, Hinglish, Auto → `hi`), interim results, `mip_opt_out=true`, diarization on the `them` lane | Since 2026-11-05 (§0); language amended 2026-12-04 (below) |
+| **Post-meeting pass** | Deepgram Nova-3 pre-recorded, from the stored Opus lanes, with diarization, same `language` mapping | Since 2026-11-05; settings in S2-03 |
 | Backup | None for now (§0, open item) | — |
 | Not used | Google Chirp 3 (dropped 2026-11-05); Gemini for STT; Sarvam (dropped) | — |
+
+**Amendment 2026-12-04 — no `language=multi`.** On 2026-10-23 Deepgram moved `language=multi` to a
+55-language model, and `language_hint` only biases it ("Hints bias detection; they don't restrict
+it", developers.deepgram.com/docs/nova-3-language-prompting, read 2026-12-04); no parameter limits
+`multi` to Hindi and English. Staging meetings showed Hindi written out as Spanish or Japanese. Every
+mode now pins a monolingual model, which cannot return another language. Hinglish and Auto use `hi`:
+§4.2 measured `nova-3` + `hi` at 12.4% spelling-insensitive / 23.6% code-switch WER against 11.5% /
+20.6% for `multi` on MUCS, and Deepgram improved the Hindi model on 2026-11-17. **[Verify]** streaming
+`hi` accuracy and how `hi` handles English-only speech in Auto (only batch `hi` was benchmarked).
+Code: `backend/packages/providers/src/stt/deepgram-language.ts`.
 
 The gateway talks to providers only through the provider-adapter interface (ARCHITECTURE §6), so
 adding another provider later is a new adapter, not a rewrite.

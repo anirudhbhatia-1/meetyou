@@ -627,5 +627,71 @@ describe('Meet Active-Speaker Signal Adapter (S1-08)', () => {
       unsubscribe();
       expect(MockMutationObserver.instances).toHaveLength(0);
     });
+
+    it('reports a remote speaker whose tile comes after the user, and repeats while they talk', () => {
+      vi.useFakeTimers();
+      let speaking: string[] = [];
+      const tile = (id: string, name: string): MockDomNode => ({
+        attributes: { 'data-participant-id': id },
+        children: [{ attributes: { 'aria-label': `More options for ${name}` } }],
+      });
+      const self = tile('me', 'Me');
+      const gaurav = tile('gaurav', 'Gaurav');
+      const lakshya = tile('lakshya', 'Lakshya');
+      const rootNode: MockDomNode = { children: [self, gaurav, lakshya] };
+      const doc = {
+        body: {} as HTMLElement,
+        querySelectorAll: (sel: string) => {
+          for (const [node, id, name] of [
+            [self, 'me', 'Me'],
+            [gaurav, 'gaurav', 'Gaurav'],
+            [lakshya, 'lakshya', 'Lakshya'],
+          ] as const) {
+            node.children = [{ attributes: { 'aria-label': `More options for ${name}` } }];
+            if (speaking.includes(id)) {
+              node.children.push({ attributes: { 'data-is-speaking': 'true' }, parent: node });
+            }
+          }
+          return queryAll(rootNode, sel).map((d) => makeMockElement(d));
+        },
+      } as unknown as Document;
+
+      const ids: string[] = [];
+      const unsubscribe = observeActiveSpeakers(
+        doc,
+        (event) => ids.push(event.speaker.participantId),
+        { throttleMs: 50, silenceResetMs: 1_500, heartbeatMs: 2_000 },
+      );
+      const mutate = () => {
+        MockMutationObserver.instances[0]?.trigger();
+        vi.advanceTimersByTime(50);
+      };
+
+      // The user and Gaurav talk at once: both are reported, not only the first tile.
+      speaking = ['me', 'gaurav'];
+      mutate();
+      expect(ids).toEqual(['me', 'gaurav']);
+
+      // Lakshya joins in while the others' marks are still shown.
+      speaking = ['me', 'gaurav', 'lakshya'];
+      mutate();
+      expect(ids).toEqual(['me', 'gaurav', 'lakshya']);
+
+      // Only Lakshya keeps talking, with no DOM change: repeated every 2–3 s (checked each second).
+      speaking = ['lakshya'];
+      vi.advanceTimersByTime(5_000);
+      expect(ids.filter((id) => id === 'lakshya')).toHaveLength(3);
+      expect(ids.filter((id) => id === 'gaurav')).toHaveLength(1);
+
+      // Silence, then Gaurav again: a new turn is reported at once.
+      speaking = [];
+      vi.advanceTimersByTime(3_000);
+      const before = ids.length;
+      speaking = ['gaurav'];
+      mutate();
+      expect(ids.slice(before)).toEqual(['gaurav']);
+
+      unsubscribe();
+    });
   });
 });

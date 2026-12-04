@@ -1,12 +1,14 @@
 import { describe, expect, it } from 'vitest';
 
 import { assertFreeKeyAllowed, createProviders, ProviderEnv } from './registry.ts';
+import type { SttLanguageMode } from './stt/types.ts';
 import {
   DeepgramHttpError,
   deepgramBatchProvider,
   deepgramBatchUrl,
   parseDeepgramBatch,
 } from './stt/deepgram-batch.ts';
+import { deepgramLanguage } from './stt/deepgram-language.ts';
 import {
   deepgramStreamUrl,
   KeytermUpdates,
@@ -58,12 +60,11 @@ describe('deepgramStreamUrl', () => {
     expect(keytermsWithinBudget(['', '   ', 'y'.repeat(101)])).toEqual([]);
   });
 
-  it('always opts out of model improvement and hints Hindi and English', () => {
+  it('always opts out of model improvement', () => {
     const url = new URL(deepgramStreamUrl('ogg_opus'));
     expect(url.searchParams.get('mip_opt_out')).toBe('true');
     expect(url.searchParams.get('redact_usage')).toBe('true');
     expect(url.searchParams.get('model')).toBe('nova-3');
-    expect(url.searchParams.getAll('language_hint')).toEqual(['hi', 'en']);
     expect(url.searchParams.has('encoding')).toBe(false);
     expect(new URL(deepgramStreamUrl('pcm16')).searchParams.get('encoding')).toBe('linear16');
   });
@@ -196,10 +197,10 @@ describe('deepgram batch (pre-recorded)', () => {
     expect(url.searchParams.getAll('keyterm')).toEqual(['Neha Kapoor', 'Minutes']);
   });
 
-  it('asks for utterances, Nova-3 multilingual and the opt-out', () => {
+  it('asks for utterances, Nova-3 and the opt-out', () => {
     const url = new URL(deepgramBatchUrl(true));
     expect(url.searchParams.get('utterances')).toBe('true');
-    expect(url.searchParams.get('language')).toBe('multi');
+    expect(url.searchParams.get('model')).toBe('nova-3');
     expect(url.searchParams.get('mip_opt_out')).toBe('true');
     expect(url.searchParams.get('redact_usage')).toBe('true');
     expect(url.searchParams.get('diarize_model')).toBe('latest');
@@ -289,5 +290,74 @@ describe('provider registry (ARCHITECTURE §7.3)', () => {
       });
     expect(() => assertFreeKeyAllowed(env('staging'))).not.toThrow();
     expect(() => assertFreeKeyAllowed(env('production'))).toThrow(/refused in production/);
+  });
+});
+
+/**
+ * "What people speak" → Deepgram (2026-12-04): `language=multi` covers 55 languages and hints only
+ * bias it, so Hindi came back as Spanish or Japanese. Every mode must pin a monolingual model.
+ */
+describe('language mode mapping', () => {
+  const cases: [SttLanguageMode | undefined, 'en' | 'hi'][] = [
+    [undefined, 'hi'],
+    ['auto', 'hi'],
+    ['hinglish', 'hi'],
+    ['hindi', 'hi'],
+    ['english', 'en'],
+  ];
+
+  it.each(cases)('%s → language=%s, live and batch, never multi or hints', (mode, code) => {
+    expect(deepgramLanguage(mode)).toBe(code);
+    for (const url of [
+      new URL(deepgramStreamUrl('ogg_opus', false, [], mode)),
+      new URL(deepgramStreamUrl('pcm16', true, ['Neha'], mode)),
+      new URL(deepgramBatchUrl(true, ['Neha'], mode)),
+    ]) {
+      expect(url.searchParams.getAll('language')).toEqual([code]);
+      expect(url.searchParams.has('language_hint')).toBe(false);
+      expect(url.searchParams.has('detect_language')).toBe(false);
+      expect(url.searchParams.get('model')).toBe('nova-3');
+    }
+  });
+
+  it('tags untagged monolingual results with the requested language', () => {
+    const live = parseDeepgramMessage(
+      JSON.stringify({
+        type: 'Results',
+        is_final: true,
+        start: 0,
+        duration: 1,
+        channel: {
+          alternatives: [{ transcript: 'main Daria bol raha hoon', words: [] }],
+        },
+      }),
+      'hi',
+    );
+    expect(live?.language).toBe('hi');
+    const batch = parseDeepgramBatch(
+      {
+        metadata: {},
+        results: { utterances: [{ start: 0, end: 1, transcript: 'hello', words: [] }] },
+      },
+      'en',
+    );
+    expect(batch.segments[0]?.language).toBe('en');
+  });
+
+  it('sends the mode on the batch request', async () => {
+    const urls: string[] = [];
+    const provider = deepgramBatchProvider('key', {
+      fetch: (async (input: string | URL | Request) => {
+        urls.push(String(input));
+        return new Response(JSON.stringify({ metadata: {}, results: { utterances: [] } }));
+      }) as typeof fetch,
+    });
+    await provider.transcribe(
+      { kind: 'url', url: 'https://storage.example/a.ogg' },
+      {
+        language: 'english',
+      },
+    );
+    expect(new URL(urls[0] ?? '').searchParams.get('language')).toBe('en');
   });
 });

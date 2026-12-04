@@ -264,6 +264,7 @@ describe('meeting.retranscribe', () => {
     byLane: Record<'me' | 'them', BatchResult['segments']>,
     calls: boolean[] = [],
     keyterms: (readonly string[] | undefined)[] = [],
+    languages: (string | undefined)[] = [],
   ): SttBatchProvider {
     return {
       name: 'fake',
@@ -271,6 +272,7 @@ describe('meeting.retranscribe', () => {
       async transcribe(_audio, options) {
         calls.push(options?.diarize === true);
         keyterms.push(options?.keyterms);
+        languages.push(options?.language);
         return {
           segments: options?.diarize === true ? byLane.them : byLane.me,
           durationMs: 10_000,
@@ -314,6 +316,31 @@ describe('meeting.retranscribe', () => {
         .orderBy('sttSecondsThem')
         .execute(),
     }));
+
+  it('sends the user\'s "What people speak" setting to the batch model (2026-12-04)', async () => {
+    const setMode = (mode: 'auto' | 'english') =>
+      env.db.inWorkspace(workspaceId, (tx) =>
+        tx.updateTable('userSettings').set({ transcriptLanguageMode: mode }).execute(),
+      );
+    const run = async () => {
+      const bucket = new MemoryBucket();
+      const { meetingId } = await finished(bucket);
+      const languages: (string | undefined)[] = [];
+      await retranscribeTask({
+        db: env.db,
+        bucket,
+        stt: stt({ them: [], me: [] }, [], [], languages),
+      }).handle({ workspaceId, meetingId }, helpers);
+      return languages;
+    };
+    expect(await run()).toEqual(['auto', 'auto']);
+    await setMode('english');
+    try {
+      expect(await run()).toEqual(['english', 'english']);
+    } finally {
+      await setMode('auto');
+    }
+  });
 
   it('replaces a materially different transcript, keeps citations, names speakers and rewrites the notes', async () => {
     const bucket = new MemoryBucket();

@@ -1,5 +1,11 @@
 import { newUlid, type Lane, type Segment } from '@meetyou/contracts';
-import { calendarAttendees, glossaryTerms, storeSegments, type Db } from '@meetyou/db';
+import {
+  calendarAttendees,
+  glossaryTerms,
+  storeSegments,
+  transcriptLanguageMode,
+  type Db,
+} from '@meetyou/db';
 import { createLogger, errorCode } from '@meetyou/log';
 import {
   calendarKeyterms,
@@ -14,6 +20,7 @@ import { z } from 'zod';
 import { lockMeeting } from '../store.ts';
 import { summarizeJob, summarizeJobKey } from '../task.ts';
 import {
+  carryNames,
   coversSpeech,
   hasSpeech,
   MATERIAL_CHANGE,
@@ -173,6 +180,9 @@ export function retranscribeTask(deps: {
         );
       });
 
+      // "What people speak": the batch model transcribes only those languages (PRD ML-01).
+      const language = await deps.db.inWorkspace(workspaceId, transcriptLanguageMode);
+
       const candidates: NewSegment[] = [];
       const reread: Lane[] = [];
       for (const lane of LANES) {
@@ -182,7 +192,7 @@ export function retranscribeTask(deps: {
         try {
           result = await deps.stt.transcribe(
             { kind: 'bytes', bytes: audio.ogg, contentType: 'audio/ogg' },
-            { diarize: lane === 'them', keyterms },
+            { diarize: lane === 'them', keyterms, language },
           );
         } catch (error) {
           if (!permanent(error)) throw error; // outage: the queue retries with backoff
@@ -333,53 +343,28 @@ export function retranscribeTask(deps: {
             .execute();
         }
 
-        // Live clusters are replaced by the batch ones; a person already named on a live cluster
-        // (by the user or an earlier pass) moves to the batch cluster most of its speech went to.
+        // Live clusters are replaced by the batch ones. A person already named on live lines (by
+        // the user or an earlier pass) carries over line by line to the batch lines that mostly
+        // repeat them; a batch cluster is never named by its majority (2026-12-04).
         const oldClusters = await tx
           .selectFrom('speakerClusters')
-          .select(['id', 'providerLabel', 'participantId'])
+          .select(['id', 'participantId'])
           .where('meetingId', '=', meetingId)
           .execute();
         const personOf = new Map(oldClusters.map((c) => [c.id, c.participantId]));
-        const labelOfNew = new Map(fresh.map((s) => [s.id, s.cluster]));
-        const votes = new Map<string, Map<string, number>>();
-        for (const s of live) {
-          const person = personOf.get(s.speakerClusterId ?? '');
-          const label = labelOfNew.get(ids.get(s.id) ?? '');
-          if (person == null || label === undefined) continue;
-          const v = votes.get(label) ?? new Map<string, number>();
-          v.set(person, (v.get(person) ?? 0) + s.endMs - s.startMs);
-          votes.set(label, v);
-        }
+        const carried = carryNames(
+          live
+            .filter((s) => s.lane === 'them')
+            .map((s) => ({ ...s, person: personOf.get(s.speakerClusterId ?? '') ?? undefined })),
+          fresh.filter((s) => s.lane === 'them'),
+        );
         await tx
           .deleteFrom('speakerClusters')
           .where('meetingId', '=', meetingId)
           .where('lane', 'in', lanes)
           .where('providerLabel', 'not like', 'batch_%')
           .execute();
-        const clusters = await tx
-          .selectFrom('speakerClusters')
-          .select(['id', 'providerLabel'])
-          .where('meetingId', '=', meetingId)
-          .execute();
-        for (const c of clusters) {
-          const top = [...(votes.get(c.providerLabel) ?? new Map<string, number>()).entries()].sort(
-            (a, b) => b[1] - a[1],
-          )[0];
-          if (top === undefined) continue;
-          await tx
-            .updateTable('speakerClusters')
-            .set({ participantId: top[0] })
-            .where('id', '=', c.id)
-            .execute();
-        }
-        const count = await applySpeakerNames(
-          tx,
-          meetingId,
-          fresh
-            .filter((s) => s.cluster !== undefined)
-            .map((s) => ({ cluster: s.cluster ?? '', startMs: s.startMs, endMs: s.endMs })),
-        );
+        const count = await applySpeakerNames(tx, meetingId, carried);
         await enqueue(
           tx,
           summarizeJob,

@@ -32,6 +32,8 @@ export interface ActiveSpeakerEvent {
 export interface ActiveSpeakerObserverOptions {
   readonly throttleMs?: number;
   readonly silenceResetMs?: number;
+  /** Repeat a signal this often while the same person keeps talking. */
+  readonly heartbeatMs?: number;
 }
 
 /** FNV-1a (32-bit) as hex: stable per name within a call, not reversible at a glance. */
@@ -240,7 +242,10 @@ function collectRoster(
 
 /**
  * Observes active-speaker changes in the Google Meet DOM.
- * Throttles rapid animation mutations and notifies whenever an active speaker begins talking.
+ * Throttles rapid animation mutations and notifies for every participant who begins talking, then
+ * again about every `heartbeatMs` while they keep talking. The pipeline names each transcript line
+ * from these signals (S3-04), so a person must be reported even when another tile is also marked
+ * (the user's own tile often comes first), and a long turn must keep being reported.
  *
  * Returns a teardown function to disconnect the observer.
  */
@@ -251,40 +256,26 @@ export function observeActiveSpeakers(
 ): () => void {
   const throttleMs = options.throttleMs ?? 200;
   const silenceResetMs = options.silenceResetMs ?? 1500;
+  const heartbeatMs = options.heartbeatMs ?? 2000;
 
-  let lastSpeakerId: string | null = null;
-  let lastActiveTimestamp = 0;
+  /** Who is talking now: when their mark was last seen and last reported. */
+  const talking = new Map<string, { seenAt: number; sentAt: number }>();
   let timerId: ReturnType<typeof setTimeout> | null = null;
   let isEvaluating = false;
 
   function evaluate(): void {
     isEvaluating = false;
     const now = Date.now();
-    const activeSpeakers = detectActiveSpeakers(container);
-
-    if (activeSpeakers.length > 0) {
-      const primarySpeaker = activeSpeakers[0];
-      if (primarySpeaker === undefined) return;
-
-      const isDifferentSpeaker = primarySpeaker.participantId !== lastSpeakerId;
-      const isPastSilenceInterval = now - lastActiveTimestamp > silenceResetMs;
-
-      if (isDifferentSpeaker || isPastSilenceInterval) {
-        lastSpeakerId = primarySpeaker.participantId;
-        lastActiveTimestamp = now;
-
-        onSpeakerActive({
-          speaker: primarySpeaker,
-          at: now,
-        });
+    for (const [id, state] of talking) {
+      if (now - state.seenAt > silenceResetMs) talking.delete(id);
+    }
+    for (const speaker of detectActiveSpeakers(container)) {
+      const state = talking.get(speaker.participantId);
+      if (state === undefined || now - state.sentAt >= heartbeatMs) {
+        talking.set(speaker.participantId, { seenAt: now, sentAt: now });
+        onSpeakerActive({ speaker, at: now });
       } else {
-        // Keep timestamp updated for ongoing speech
-        lastActiveTimestamp = now;
-      }
-    } else {
-      // If silence has persisted past reset interval, clear current speaker
-      if (lastSpeakerId !== null && now - lastActiveTimestamp > silenceResetMs) {
-        lastSpeakerId = null;
+        state.seenAt = now;
       }
     }
   }
@@ -301,10 +292,18 @@ export function observeActiveSpeakers(
 
   // Initial evaluation
   evaluate();
+  // A steady talker may not change the DOM, so check now and then while anyone is talking.
+  const heartbeat =
+    typeof setInterval === 'undefined'
+      ? null
+      : setInterval(() => {
+          if (talking.size > 0) evaluate();
+        }, heartbeatMs / 2);
 
   if (typeof MutationObserver === 'undefined') {
     return () => {
       if (timerId !== null) clearTimeout(timerId);
+      if (heartbeat !== null) clearInterval(heartbeat);
     };
   }
 
@@ -329,6 +328,7 @@ export function observeActiveSpeakers(
       clearTimeout(timerId);
       timerId = null;
     }
+    if (heartbeat !== null) clearInterval(heartbeat);
     observer.disconnect();
   };
 }

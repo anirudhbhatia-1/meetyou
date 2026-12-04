@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  attributeLines,
+  carryNames,
   mapSegmentIds,
-  nameClusters,
   soleOtherParticipant,
   speakerTurns,
+  splitAtSpeakerChanges,
   textSimilarity,
   transcriptChange,
 } from './align.ts';
@@ -32,31 +34,332 @@ describe('mapSegmentIds', () => {
   });
 });
 
-describe('nameClusters', () => {
-  it('names clusters from the active-speaker signal and leaves unclear ones unnamed', () => {
+describe('speakerTurns', () => {
+  it('starts a turn just before its signal and ends it at the next signal or after 4 s', () => {
+    expect(
+      speakerTurns([
+        { externalId: 'neha', atMs: 10_000 },
+        { externalId: 'sameer', atMs: 12_000 },
+        { externalId: 'neha', atMs: 30_000 },
+      ]),
+    ).toEqual([
+      { externalId: 'neha', startMs: 9_500, endMs: 11_500 },
+      { externalId: 'sameer', startMs: 11_500, endMs: 16_000 },
+      { externalId: 'neha', startMs: 29_500, endMs: 34_000 },
+    ]);
+  });
+
+  it('lets two signals at the same instant share the turn', () => {
+    const turns = speakerTurns([
+      { externalId: 'a', atMs: 1_000 },
+      { externalId: 'b', atMs: 1_000 },
+    ]);
+    expect(turns.map((t) => [t.startMs, t.endMs])).toEqual([
+      [500, 5_000],
+      [500, 5_000],
+    ]);
+  });
+});
+
+describe('attributeLines', () => {
+  // Signals repeat about every 2 s while someone keeps talking (the extension's heartbeat).
+  const talking = (externalId: string, fromMs: number, toMs: number) => {
+    const out = [];
+    for (let at = fromMs; at < toMs; at += 2_000) out.push({ externalId, atMs: at });
+    return out;
+  };
+  const line = (
+    id: string,
+    startMs: number,
+    endMs: number,
+    voice: string | undefined = 'spk_1',
+  ) => ({
+    id,
+    voice,
+    startMs,
+    endMs,
+  });
+
+  it('names each line of a three-person call after its own speaker, even in one cluster', () => {
+    // Live diarization put Gaurav and Lakshya in one cluster (spk_1), Rohan in another.
     const signals = [
-      { externalId: 'neha', atMs: 0 },
-      { externalId: 'sameer', atMs: 10_000 },
-      { externalId: 'neha', atMs: 20_000 },
-      { externalId: 'sameer', atMs: 22_000 },
+      ...talking('gaurav', 0, 6_000),
+      ...talking('lakshya', 8_000, 12_000),
+      ...talking('rohan', 13_000, 17_000),
+      ...talking('gaurav', 18_000, 22_000),
     ];
-    expect(speakerTurns(signals).at(-1)).toEqual({
-      externalId: 'sameer',
-      startMs: 22_000,
-      endMs: 37_000,
-    });
-    const names = nameClusters(
+    const names = attributeLines(
       [
-        { cluster: 'a', startMs: 500, endMs: 9_000 },
-        { cluster: 'b', startMs: 10_500, endMs: 19_000 },
-        // Half Neha, half Sameer: not clear enough.
-        { cluster: 'c', startMs: 20_000, endMs: 24_000 },
-        // Too short to be sure.
-        { cluster: 'd', startMs: 40_000, endMs: 41_000 },
+        line('g1', 200, 5_800),
+        line('l1', 8_300, 11_700),
+        line('r1', 13_200, 16_800, 'spk_2'),
+        line('g2', 18_200, 21_500),
       ],
       signals,
     );
-    expect(Object.fromEntries(names)).toEqual({ a: 'neha', b: 'sameer' });
+    expect(Object.fromEntries(names)).toEqual({
+      g1: 'gaurav',
+      l1: 'lakshya',
+      r1: 'rohan',
+      g2: 'gaurav',
+    });
+  });
+
+  it("never gives one person's name to a reply that had no signal of its own", () => {
+    // The 2026-12-04 call: Gaurav spoke, the user asked Lakshya a question (the `me` lane, no
+    // signal), and Lakshya's reply was never marked in Meet. The old 15 s turn named it Gaurav.
+    const names = attributeLines(
+      [line('g1', 0, 2_500), line('reply', 9_000, 11_000)],
+      [{ externalId: 'gaurav', atMs: 300 }],
+    );
+    expect(Object.fromEntries(names)).toEqual({ g1: 'gaurav' });
+  });
+
+  it('leaves a line unnamed when the speaker switches in the middle of it', () => {
+    // One provider result, one diarized voice, but Meet marked Gaurav and then Lakshya.
+    const signals = [...talking('gaurav', 0, 3_000), ...talking('lakshya', 3_500, 7_000)];
+    const names = attributeLines(
+      [line('switch', 200, 6_800), line('after', 7_000, 8_500)],
+      [...signals, { externalId: 'lakshya', atMs: 7_200 }],
+    );
+    expect(names.get('switch')).toBeUndefined();
+    expect(names.get('after')).toBe('lakshya');
+  });
+
+  it('names a line in which another speaker only clips the edge', () => {
+    // Lakshya's mark trails the end of Gaurav's line by a few hundred ms.
+    const signals = [...talking('gaurav', 0, 6_000), { externalId: 'lakshya', atMs: 5_900 }];
+    expect(attributeLines([line('g', 100, 5_700)], signals).get('g')).toBe('gaurav');
+  });
+
+  it('leaves overlapping speech unnamed', () => {
+    // Gaurav and Rohan talk over each other: both are marked, every ~2 s, for the same stretch.
+    const signals = [
+      ...talking('gaurav', 0, 8_000),
+      ...talking('rohan', 1_000, 8_000),
+      ...talking('lakshya', 10_000, 14_000),
+    ];
+    const names = attributeLines(
+      [line('overlap', 500, 7_500), line('l', 10_200, 13_800, 'spk_2')],
+      signals,
+    );
+    expect(Object.fromEntries(names)).toEqual({ l: 'lakshya' });
+  });
+
+  it('carries a name over a long turn of the same voice, but not across a pause or a new voice', () => {
+    // One signal at the start (an older recording without the repeat), then the same voice
+    // goes on in the next lines without a pause.
+    const names = attributeLines(
+      [
+        line('start', 0, 3_000),
+        line('cont', 3_200, 8_000),
+        line('cont2', 8_100, 12_000),
+        line('otherVoice', 12_300, 14_000, 'spk_2'),
+        line('afterPause', 17_000, 19_000),
+      ],
+      [{ externalId: 'gaurav', atMs: 200 }],
+    );
+    expect(Object.fromEntries(names)).toEqual({ start: 'gaurav', cont: 'gaurav', cont2: 'gaurav' });
+  });
+
+  it('does not carry a name into a line where someone else was marked', () => {
+    const names = attributeLines(
+      [line('g', 0, 3_000), line('mixed', 3_100, 7_000)],
+      [
+        { externalId: 'gaurav', atMs: 200 },
+        { externalId: 'gaurav', atMs: 4_000 },
+        { externalId: 'lakshya', atMs: 5_000 },
+      ],
+    );
+    expect(Object.fromEntries(names)).toEqual({ g: 'gaurav' });
+  });
+
+  it("uses a known person (the user's rename) as evidence and keeps it", () => {
+    const names = attributeLines(
+      [{ ...line('renamed', 0, 3_000), known: 'neha' }, line('next', 3_100, 5_000)],
+      [{ externalId: 'sameer', atMs: 20_000 }],
+    );
+    expect(Object.fromEntries(names)).toEqual({ renamed: 'neha', next: 'neha' });
+  });
+});
+
+describe('splitAtSpeakerChanges', () => {
+  // Words every 400 ms (350 ms long) from `fromMs`.
+  const words = (fromMs: number, count: number) =>
+    Array.from({ length: count }, (_, i) => ({
+      startMs: fromMs + i * 400,
+      endMs: fromMs + i * 400 + 350,
+    }));
+  const turn = (externalId: string, startMs: number, endMs: number) => ({
+    externalId,
+    startMs,
+    endMs,
+  });
+
+  it('cuts a line where the mark moves from one person to the next', () => {
+    expect(
+      splitAtSpeakerChanges(words(0, 10), [
+        turn('gaurav', 0, 2_000),
+        turn('lakshya', 2_000, 6_000),
+      ]),
+    ).toEqual([
+      { from: 0, to: 5, person: 'gaurav' },
+      { from: 5, to: 10, person: 'lakshya' },
+    ]);
+  });
+
+  it('gives unmarked words at the start and end to the nearest part', () => {
+    expect(
+      splitAtSpeakerChanges(words(0, 10), [
+        turn('gaurav', 500, 2_000),
+        turn('lakshya', 2_000, 3_300),
+      ]),
+    ).toEqual([
+      { from: 0, to: 5, person: 'gaurav' },
+      { from: 5, to: 10, person: 'lakshya' },
+    ]);
+  });
+
+  it('three people in one line become three parts', () => {
+    const parts = splitAtSpeakerChanges(words(0, 12), [
+      turn('gaurav', 0, 1_600),
+      turn('lakshya', 1_600, 3_200),
+      turn('rohan', 3_200, 5_000),
+    ]);
+    expect(parts?.map((p) => p.person)).toEqual(['gaurav', 'lakshya', 'rohan']);
+  });
+
+  it('leaves the line whole for overlap, an unmarked gap at the switch, or a tiny part', () => {
+    // Both marked at once.
+    expect(
+      splitAtSpeakerChanges(words(0, 10), [
+        turn('gaurav', 0, 3_000),
+        turn('lakshya', 1_500, 4_000),
+      ]),
+    ).toBeUndefined();
+    // Nobody marked between the two people.
+    expect(
+      splitAtSpeakerChanges(words(0, 10), [
+        turn('gaurav', 0, 1_500),
+        turn('lakshya', 2_500, 4_000),
+      ]),
+    ).toBeUndefined();
+    // Lakshya's part would be one 350 ms word.
+    expect(
+      splitAtSpeakerChanges(words(0, 10), [
+        turn('gaurav', 0, 3_600),
+        turn('lakshya', 3_600, 4_000),
+      ]),
+    ).toBeUndefined();
+    // One person only: nothing to cut.
+    expect(splitAtSpeakerChanges(words(0, 10), [turn('gaurav', 0, 4_000)])).toBeUndefined();
+  });
+});
+
+describe('attributeLines with learned voices', () => {
+  const batch = (voice: string) => voice.startsWith('batch_');
+  const talking = (externalId: string, fromMs: number, toMs: number) => {
+    const out = [];
+    for (let at = fromMs; at < toMs; at += 2_000) out.push({ externalId, atMs: at });
+    return out;
+  };
+  const line = (id: string, voice: string, startMs: number, endMs: number) => ({
+    id,
+    voice,
+    startMs,
+    endMs,
+  });
+  // Gaurav (batch_spk_1) and Lakshya (batch_spk_2) each had two clearly marked lines.
+  const marked = [
+    ...talking('gaurav', 0, 4_000),
+    ...talking('lakshya', 6_000, 10_000),
+    ...talking('gaurav', 12_000, 16_000),
+    ...talking('lakshya', 18_000, 22_000),
+  ];
+  const clear = [
+    line('g1', 'batch_spk_1', 200, 3_800),
+    line('l1', 'batch_spk_2', 6_200, 9_800),
+    line('g2', 'batch_spk_1', 12_200, 15_800),
+    line('l2', 'batch_spk_2', 18_200, 21_800),
+  ];
+
+  it('names a short unmarked interjection after its voice', () => {
+    // "haan" from Lakshya at 30 s: nobody was marked.
+    const names = attributeLines(
+      [...clear, line('haan', 'batch_spk_2', 30_000, 30_400)],
+      marked,
+      batch,
+    );
+    expect(names.get('haan')).toBe('lakshya');
+  });
+
+  it('names each side of overlapping speech when its voice was marked among them', () => {
+    const overlap = [...talking('gaurav', 40_000, 46_000), ...talking('lakshya', 40_500, 46_000)];
+    const names = attributeLines(
+      [
+        ...clear,
+        line('gOver', 'batch_spk_1', 40_100, 45_500),
+        line('lOver', 'batch_spk_2', 40_600, 45_800),
+      ],
+      [...marked, ...overlap],
+      batch,
+    );
+    expect(names.get('gOver')).toBe('gaurav');
+    expect(names.get('lOver')).toBe('lakshya');
+  });
+
+  it('does not name a mixed line when its voice was not among the people marked', () => {
+    const others = [...talking('rohan', 40_000, 46_000), ...talking('neha', 40_500, 46_000)];
+    const names = attributeLines(
+      [...clear, line('x', 'batch_spk_1', 40_100, 45_500)],
+      [...marked, ...others],
+      batch,
+    );
+    expect(names.has('x')).toBe(false);
+  });
+
+  it('learns nothing from a voice that held two people, or from live labels', () => {
+    const merged = clear.map((l) => ({ ...l, voice: 'batch_spk_1' }));
+    expect(
+      attributeLines([...merged, line('haan', 'batch_spk_1', 30_000, 30_400)], marked, batch).has(
+        'haan',
+      ),
+    ).toBe(false);
+    const live = clear.map((l) => ({ ...l, voice: l.voice.replace('batch_', '') }));
+    expect(
+      attributeLines([...live, line('haan', 'spk_2', 30_000, 30_400)], marked, batch).has('haan'),
+    ).toBe(false);
+  });
+
+  it('keeps a clearly marked line with its own person even if its voice was learned as another', () => {
+    const names = attributeLines(
+      [...clear, line('rohan', 'batch_spk_1', 50_200, 53_000)],
+      [...marked, ...talking('rohan', 50_000, 53_000)],
+      batch,
+    );
+    expect(names.get('rohan')).toBe('rohan');
+  });
+});
+
+describe('carryNames', () => {
+  it('carries a live name to the batch line that repeats it, unless others were in it', () => {
+    const carried = carryNames(
+      [
+        { startMs: 0, endMs: 4_000, person: 'gaurav' },
+        { startMs: 4_000, endMs: 8_000, person: 'lakshya' },
+        { startMs: 8_000, endMs: 10_000, person: undefined },
+        { startMs: 10_000, endMs: 14_000, person: 'gaurav' },
+      ],
+      [
+        { id: 'a', startMs: 100, endMs: 3_900 },
+        // Spans Gaurav and Lakshya: batch diarization kept them together.
+        { id: 'b', startMs: 2_000, endMs: 7_000 },
+        // Mostly unnamed live speech.
+        { id: 'c', startMs: 8_000, endMs: 10_500 },
+        { id: 'd', startMs: 10_100, endMs: 13_900 },
+      ],
+    );
+    expect(Object.fromEntries(carried)).toEqual({ a: 'gaurav', d: 'gaurav' });
   });
 });
 

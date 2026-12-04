@@ -263,6 +263,22 @@ export async function upsertVideoAsset(tx: WorkspaceTx, row: VideoAssetRow): Pro
     .execute();
 }
 
+/**
+ * "What people speak" (PRD ML-01) for the STT language: the first user's setting, since Phase 1
+ * has one user per workspace; `auto` when the user has no settings row yet.
+ */
+export async function transcriptLanguageMode(
+  tx: WorkspaceTx,
+): Promise<'auto' | 'english' | 'hindi' | 'hinglish'> {
+  const row = await tx
+    .selectFrom('userSettings')
+    .select('transcriptLanguageMode')
+    .orderBy('createdAt')
+    .limit(1)
+    .executeTakeFirst();
+  return row?.transcriptLanguageMode ?? 'auto';
+}
+
 /** Workspace glossary for STT key terms (S2-04, ARCHITECTURE §6.1). */
 export async function glossaryTerms(tx: WorkspaceTx): Promise<string[]> {
   const rows = await tx.selectFrom('glossaryTerms').select('term').orderBy('term').execute();

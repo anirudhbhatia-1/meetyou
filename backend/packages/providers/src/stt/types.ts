@@ -67,9 +67,17 @@ export interface SttCapabilities {
   inputs: readonly SttInput[];
 }
 
+/**
+ * "What people speak" (user setting, PRD ML-01). The product transcribes English, Hindi and
+ * Hinglish only: adapters must never let a mode produce another language. Absent means `auto`.
+ */
+export type SttLanguageMode = 'auto' | 'english' | 'hindi' | 'hinglish';
+
 export interface SttOpenOptions {
   /** Speaker diarization (the `them` lane only, FR-SPK-02). */
   diarize?: boolean;
+  /** Languages the stream may transcribe; `auto` when absent. */
+  language?: SttLanguageMode;
   /** Workspace glossary terms to boost; the adapter trims them to its vocabulary limits. */
   keyterms?: readonly string[];
 }
@@ -117,6 +125,6 @@ export interface SttBatchProvider {
   readonly usdPerMinute: number | null;
   transcribe(
     audio: BatchAudio,
-    options?: { diarize?: boolean; keyterms?: readonly string[] },
+    options?: { diarize?: boolean; keyterms?: readonly string[]; language?: SttLanguageMode },
   ): Promise<BatchResult>;
 }

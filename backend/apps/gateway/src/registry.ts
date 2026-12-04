@@ -26,6 +26,8 @@ export const SessionRecord = z.object({
   needsBatch: z.boolean(),
   /** Workspace glossary for provider key terms, read once at session start. */
   keyterms: z.array(z.string()),
+  /** "What people speak" at session start; absent in records from before 2026-12-04 (= auto). */
+  language: z.enum(['auto', 'english', 'hindi', 'hinglish']).optional(),
   createdAt: z.number().int(),
   /** Instance that claimed the session last; '' before the first claim. */
   owner: z.string(),
@@ -214,6 +216,7 @@ function fromHash(hash: Record<string, string>): SessionRecord | null {
     stt: hash.stt,
     needsBatch: hash.needsBatch === '1',
     keyterms,
+    ...(hash.language !== undefined && hash.language !== '' ? { language: hash.language } : {}),
     createdAt: Number(hash.createdAt),
     // Records written before fencing (rolling deploy) have neither field.
     owner: hash.owner ?? '',

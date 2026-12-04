@@ -10,6 +10,7 @@ import {
   glossaryTerms,
   meetingForSession,
   meetParticipantNames,
+  transcriptLanguageMode,
   type Db,
 } from '@meetyou/db';
 import type { DisplayTextPolicy } from '@meetyou/hinglish';
@@ -296,6 +297,7 @@ export function createGateway(options: GatewayOptions): Gateway {
       sink,
       ...(options.display !== undefined ? { display: options.display } : {}),
       keyterms: record.keyterms,
+      ...(record.language !== undefined ? { language: record.language } : {}),
       names,
       resume: { codec: record.codec, needsBatch: record.needsBatch },
       epoch,
@@ -360,6 +362,7 @@ export function createGateway(options: GatewayOptions): Gateway {
           keyterms: await db.inWorkspace(tokenWorkspace, async (tx) =>
             calendarKeyterms(await glossaryTerms(tx), await calendarAttendees(tx, meeting.id)),
           ),
+          language: await db.inWorkspace(tokenWorkspace, transcriptLanguageMode),
           createdAt: Date.now(),
           owner: '',
           epoch: 0,
@@ -635,6 +638,7 @@ export function createGateway(options: GatewayOptions): Gateway {
       // API's `POST /sessions` does the same for real users (S2-09).
       let meetingId = sessionId;
       let keyterms: string[] = [];
+      let language: SessionRecord['language'];
       if (options.db !== undefined) {
         meetingId = `mtg_${newUlid()}`;
         const id = meetingId;
@@ -648,6 +652,7 @@ export function createGateway(options: GatewayOptions): Gateway {
           }),
         );
         keyterms = await options.db.inWorkspace(workspaceId, glossaryTerms);
+        language = await options.db.inWorkspace(workspaceId, transcriptLanguageMode);
       }
       const record: SessionRecord = {
         sessionId,
@@ -659,6 +664,7 @@ export function createGateway(options: GatewayOptions): Gateway {
         stt: 'ok',
         needsBatch: false,
         keyterms,
+        ...(language !== undefined ? { language } : {}),
         createdAt: Date.now(),
         owner: '',
         epoch: 0,

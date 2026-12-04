@@ -388,6 +388,9 @@ Full provider research: [docs/STT_PREFLIGHT.md](docs/STT_PREFLIGHT.md).
   hold names, so add `redact_usage=true` (checked 2026-11-18). Send
   `KeepAlive` every 3–5 s during silence or the connection closes after ~10 s. Add
   `mip_opt_out=true` to every request.
+- Deepgram `language=multi` (Nova-3) covers 55 languages since 2026-10-23 and `language_hint` only
+  biases it: Hindi came out as Spanish or Japanese. Use a monolingual `language` (`en` / `hi`,
+  mapped from "What people speak" in `deepgram-language.ts`); never `multi` (checked 2026-12-04).
 - Gemini free tier: Google may train on the data and humans may review it, and its terms forbid
   personal information. Use the free key **only for development and testing** with synthetic audio
   or public licensed datasets — never real meetings, even with consent (ADR-0001 §7).

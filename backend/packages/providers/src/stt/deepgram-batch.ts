@@ -1,23 +1,35 @@
 import { z } from 'zod';
 
+import { deepgramLanguage } from './deepgram-language.ts';
 import { DEEPGRAM_USD_PER_MINUTE, keytermsWithinBudget } from './deepgram-streaming.ts';
-import type { BatchAudio, BatchResult, BatchSegment, SttBatchProvider } from './types.ts';
+import type {
+  BatchAudio,
+  BatchResult,
+  BatchSegment,
+  SttBatchProvider,
+  SttLanguageMode,
+} from './types.ts';
 
 const TIMEOUT_MS = 10 * 60 * 1000;
 
 /**
  * Deepgram Nova-3 pre-recorded (`POST /v1/listen`) for the post-meeting pass (ADR-0001 §0).
  * Parameters and response fields verified against developers.deepgram.com
- * (reference/speech-to-text/listen-pre-recorded, 2026-11-06): `language=multi` with Nova-3,
+ * (reference/speech-to-text/listen-pre-recorded, 2026-11-06): a monolingual `language` (was
+ * `multi` until 2026-12-04, see deepgram-language.ts),
  * `diarize_model` (the `diarize` flag is deprecated), `utterances`, `mip_opt_out`, and per-utterance
  * `words[].punctuated_word`, `speaker`, `languages`. Raw audio goes in the body with its
  * Content-Type, as the S0 benchmark did for WAV. Ogg Opus as the batch pass joins it (S3-04) checked
  * 2026-11-09 on the synthetic fixture: accepted, duration matches, diarized words returned.
  */
-export function deepgramBatchUrl(diarize: boolean, keyterms: readonly string[] = []): string {
+export function deepgramBatchUrl(
+  diarize: boolean,
+  keyterms: readonly string[] = [],
+  mode: SttLanguageMode = 'auto',
+): string {
   const p = new URLSearchParams({
     model: 'nova-3',
-    language: 'multi',
+    language: deepgramLanguage(mode),
     punctuate: 'true',
     smart_format: 'true',
     utterances: 'true',
@@ -26,8 +38,6 @@ export function deepgramBatchUrl(diarize: boolean, keyterms: readonly string[] =
     // in reference/speech-to-text/listen-pre-recorded (checked 2026-11-18).
     redact_usage: 'true',
   });
-  p.append('language_hint', 'hi');
-  p.append('language_hint', 'en');
   if (diarize) p.set('diarize_model', 'latest');
   // Repeated `keyterm` parameters, Nova-3 only, 500 tokens per request (same page).
   for (const term of keytermsWithinBudget(keyterms)) p.append('keyterm', term);
@@ -68,8 +78,14 @@ const DgResponse = z.object({
 });
 
 const ms = (seconds: number) => Math.round(seconds * 1000);
+const languageField = (language: string | undefined) =>
+  language !== undefined ? { language } : {};
 
-export function parseDeepgramBatch(json: unknown): BatchResult {
+/**
+ * `language` is the request's monolingual code: utterance `languages` are only present under
+ * `language=multi` (reference/speech-to-text/listen-pre-recorded).
+ */
+export function parseDeepgramBatch(json: unknown, language?: string): BatchResult {
   const data = DgResponse.parse(json);
   const segments: BatchSegment[] = data.results.utterances
     .filter((u) => u.transcript.trim() !== '')
@@ -77,7 +93,7 @@ export function parseDeepgramBatch(json: unknown): BatchResult {
       startMs: ms(u.start),
       endMs: ms(u.end),
       text: u.transcript,
-      ...(u.languages?.[0] !== undefined ? { language: u.languages[0] } : {}),
+      ...languageField(u.languages?.[0] ?? language),
       ...(u.confidence !== undefined ? { confidence: u.confidence } : {}),
       ...(u.speaker !== undefined ? { speaker: u.speaker } : {}),
       words: u.words.map((w) => ({
@@ -127,13 +143,14 @@ export function deepgramBatchProvider(
               headers: { Authorization: `Token ${apiKey}`, 'Content-Type': audio.contentType },
               body: audio.bytes,
             };
-      const response = await doFetch(deepgramBatchUrl(options.diarize === true, options.keyterms), {
+      const url = deepgramBatchUrl(options.diarize === true, options.keyterms, options.language);
+      const response = await doFetch(url, {
         method: 'POST',
         ...init,
         signal: AbortSignal.timeout(TIMEOUT_MS),
       });
       if (!response.ok) throw new DeepgramHttpError(response.status);
-      return parseDeepgramBatch(await response.json());
+      return parseDeepgramBatch(await response.json(), deepgramLanguage(options.language));
     },
   };
 }
