@@ -22,11 +22,17 @@
 }
 /* The wordmark sits on the glass like the nav (DESIGN §5.2); the Moonrise signature is the small
    initial tile (ink on it ≥ 8:1). */
+.sidebar-head {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin: 0 0 18px;
+}
 .wordmark {
   display: flex;
   align-items: center;
   gap: 10px;
-  margin: 0 0 18px;
+  margin: 0;
   padding: 8px 10px;
   border-radius: var(--radius-row);
   font: 600 22px/1 var(--font-sans);
@@ -93,9 +99,76 @@ a.wordmark:focus-visible {
 .main {
   min-width: 0;
 }
+/* Burger that hides and shows the sidebar on wide screens (DESIGN §3). */
+.nav-toggle {
+  display: none;
+  flex: none;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-row);
+  background: transparent;
+  color: var(--ink-2);
+  cursor: pointer;
+}
+.nav-toggle:hover {
+  background: var(--hairline-2);
+  color: var(--ink);
+}
+.nav-toggle:focus-visible {
+  outline: 2px solid var(--olive-line);
+  outline-offset: 2px;
+}
+/* With the sidebar hidden, the show button and wordmark sit where the sidebar's head was. */
+.nav-bar {
+  display: none;
+  align-items: center;
+  gap: 2px;
+  padding: 20px 14px 0;
+}
+@media (min-width: 1100px) {
+  .nav-toggle {
+    display: grid;
+  }
+  .nav-bar {
+    display: flex;
+  }
+  .app {
+    transition: grid-template-columns 200ms ease;
+  }
+  .sidebar {
+    overflow: hidden;
+    white-space: nowrap;
+    transition: visibility 0s;
+  }
+  .app.nav-closed {
+    grid-template-columns: 0 minmax(0, 1fr);
+  }
+  /* Stays visible while the column closes, then leaves the tab order. */
+  .nav-closed .sidebar {
+    visibility: hidden;
+    padding-inline: 0;
+    border-right-width: 0;
+    transition: visibility 0s 200ms;
+  }
+  .nav-closed .page {
+    padding-top: clamp(12px, 2vw, 24px);
+  }
+  body:has(.nav-closed) .toast-slot {
+    left: 50%;
+  }
+}
+@media (min-width: 1100px) and (prefers-reduced-motion: reduce) {
+  .app,
+  .nav-closed .sidebar {
+    transition: none;
+  }
+}
+/* Pages use the full width of the main column, so hiding the sidebar gives them more room. */
 .page {
   padding: clamp(24px, 4vw, 48px) clamp(16px, 4vw, 48px) 96px;
-  max-width: 1180px;
   display: grid;
   gap: 28px;
   align-content: start;
@@ -504,8 +577,10 @@ a.wordmark:focus-visible {
     grid-auto-flow: column;
     overflow-x: auto;
   }
-  .wordmark {
+  .sidebar-head {
     margin: 0;
+  }
+  .wordmark {
     padding: 6px 8px;
     font-size: 20px;
   }
@@ -535,7 +610,7 @@ a.wordmark:focus-visible {
     border-bottom: 0;
     border-top: 1px solid var(--glass-edge);
   }
-  .sidebar .wordmark {
+  .sidebar-head {
     display: none;
   }
   .sidebar ul {
@@ -911,8 +986,13 @@ a.wordmark:focus-visible {
 
 /* DESIGN §15 inset list: overline label, card of rows (min 56 px, dividers), controls on the right;
    on narrow screens the control moves under its label. */
+/* One column of sections, two side by side once each can be at least 520 px wide. */
 .settings {
-  max-width: 880px;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 520px), 1fr));
+  align-items: start;
+}
+.settings > :not(.settings-section) {
+  grid-column: 1 / -1;
 }
 .settings-section {
   display: grid;

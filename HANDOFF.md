@@ -6,7 +6,7 @@ pointer to where the full detail lives — the linked document stays the source 
 
 | Field | Value |
 |---|---|
-| Last updated | 2026-12-04 (Anirudh, Claude Code, landing page with sample notes) |
+| Last updated | 2026-12-04 (Anirudh, Claude Code, hideable sidebar and full-width pages) |
 | Updated by | Anirudh (Codex) |
 | Repository | [anirudhbhatia-1/meetyou](https://github.com/anirudhbhatia-1/meetyou) — branches `main`, `anirudh`, `Gauravbro` |
 | Current stage | **Stage 4** complete in code; 2026-11-09 audit fixes landed; Stage-5 hardening planned (AUDIT §4); real Chrome/Meet checks pending (§7) |
@@ -208,6 +208,23 @@ Gaurav's S3-07..S3-11 — Gaurav should not start them).** **Stage 4 is complete
 ## 9. Session log
 
 Newest first. One entry per working session (either person).
+
+### 2026-12-04 — Anirudh (Claude Code) — Hideable sidebar, full-width library pages
+
+- **Burger:** at 1100 px and wider, a three-line button left of the wordmark hides the sidebar;
+  the same button with the wordmark stays at the top of the page to show it again. The column
+  slides closed (no motion with reduced motion), focus moves to the other button, and the choice
+  is kept per browser (`minutes.nav` in localStorage). Toasts re-centre over the page.
+- **Narrow screens unchanged:** the tablet top bar and phone tab bar always show every section;
+  the stored choice is ignored there.
+- **Width:** library pages no longer stop at 1180 px. Settings puts its sections two side by side
+  once each can be 520 px wide.
+- **Checks:** in the browser at 1600, 1000 and 375 px: hide/show, focus, stored state, Settings,
+  Meetings and meeting detail, no sideways scroll. Typecheck, lint and tests pass.
+- **Landing footer fix:** on some laptops the pinned footer was taller than the window, so its
+  heading stayed hidden under the page. The footer is now pinned only when its measured height
+  fits the window, and is tighter on short mouse/trackpad screens so the reveal still runs
+  (checked at 1536×770, 1366×640 pinned and 1280×520 scrolling normally).
 
 ### 2026-12-04 — Anirudh (Claude Code, continuing Codex) — Shorter landing page with sample notes
 

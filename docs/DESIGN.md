@@ -116,8 +116,14 @@ In the call (Meet tab)
   Recording pill · Toolbar badge · Chrome notification
 ```
 
-- Sidebar always visible on ≥ 1100 px; current item highlighted; Meeting detail highlights
-  **Meetings**.
+- Sidebar shown by default on ≥ 1100 px; current item highlighted; Meeting detail highlights
+  **Meetings**. A 40 px three-line button left of the wordmark hides it (2026-12-04): the column
+  closes in 200 ms (none with reduced motion), the page takes the full width, and the same button
+  with the wordmark stays at the top left to show it again (`aria-expanded`, labels "Hide
+  sidebar" / "Show sidebar", focus moves to the other button). Kept per browser. Below 1100 px
+  the top bar and phone tab bar always show every section.
+- Library pages fill the main column (no 1180 px cap). Settings shows sections two per row once
+  each can be 520 px wide.
 - **Back** in Meeting detail returns to Meetings with the previous search and filter intact.
 - `Esc` closes any overlay and cancels rename.
 - The prototype's "Live side panel" sidebar item is a **preview/tutorial only**. In production it is
@@ -360,8 +366,11 @@ short sign-in card). **Body**, on the sheet:
 **Closing footer.** Anirudh asked for an end like two reference sites (a curtain-reveal dark footer; a giant wordmark
 across the bottom). The page above is a sheet with 36 px rounded bottom corners (24 px under
 861 px) and a hairline edge; the footer (`night` tokens, §5.1) sits beneath it. Where the whole
-footer fits on screen (≥ 861 px wide and ≥ 760 px tall) it is `position: sticky; bottom: 0` under
-the sheet, so the sheet lifts off it as you scroll; elsewhere it is a normal block. Contents: the
+footer fits on screen (≥ 861 px wide, and the footer's measured height ≤ the window height;
+2026-12-04, replaces a fixed ≥ 760 px guess that hid the heading on some laptops) it is
+`position: sticky; bottom: 0` under the sheet, so the sheet lifts off it as you scroll; elsewhere
+it is a normal block. On windows up to 860 px tall with a mouse or trackpad the footer is tighter
+(32 px link rows, wordmark at most 28vh) so the reveal still fits. Contents: the
 closing call to action ("Stop typing through your meetings." in Newsreader, a dashed connector,
 then "Sign in with Google to open your meeting library." with **Sign in with Google**, or signed in
 "Your transcripts and notes are in your library." with **Open your library**, light on night); link columns (On this page, Your library, Languages); "© 2026 Zeno" and "Bot-free meeting
