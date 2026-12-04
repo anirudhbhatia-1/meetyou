@@ -6,7 +6,7 @@ pointer to where the full detail lives — the linked document stays the source 
 
 | Field | Value |
 |---|---|
-| Last updated | 2026-12-04 (Anirudh, Claude Code, hideable sidebar and full-width pages) |
+| Last updated | 2026-12-04 (Anirudh, Claude Code, Settings columns, sidebar icon rail, compact landing header) |
 | Updated by | Anirudh (Codex) |
 | Repository | [anirudhbhatia-1/meetyou](https://github.com/anirudhbhatia-1/meetyou) — branches `main`, `anirudh`, `Gauravbro` |
 | Current stage | **Stage 4** complete in code; 2026-11-09 audit fixes landed; Stage-5 hardening planned (AUDIT §4); real Chrome/Meet checks pending (§7) |
@@ -209,12 +209,42 @@ Gaurav's S3-07..S3-11 — Gaurav should not start them).** **Stage 4 is complete
 
 Newest first. One entry per working session (either person).
 
+### 2026-12-04 — Anirudh (Claude Code) — Floating landing header with a Features menu
+
+- **Header:** the landing header stays on screen down to the footer (moved out of the page
+  sheet). At the top it is a flat bar lined up with the page; once scrolled it becomes a floating
+  pill. The account button is primary.
+- **Compact sizes (same day, Anirudh: "mine feels too big"):** header 50 px tall with a 22 px
+  wordmark and 14 px links; the Features panel is 620 px wide (was 780) with 40 × 36 tiles, 14 px
+  titles and 13 px lines, closer to the scale of the site it was modelled on.
+- **Features menu:** hover, click or keyboard opens a panel with four features (each scrolls to
+  its section) and an "Ask this meeting" **New** card. Esc, a click outside or leaving closes it.
+  The pattern was Anirudh's request, modelled on another site's menu but drawn with our tokens.
+- **Checks:** in the browser at 1440 and 375 px, light and dark: hover open/close, click after
+  hover keeps it open, Tab into the menu, Esc returns focus, item scrolls below the pill, header
+  over the footer, no console errors, no sideways scroll. Typecheck, lint and tests pass.
+
 ### 2026-12-04 — Anirudh (Claude Code) — Hideable sidebar, full-width library pages
 
 - **Burger:** at 1100 px and wider, a three-line button left of the wordmark hides the sidebar;
   the same button with the wordmark stays at the top of the page to show it again. The column
   slides closed (no motion with reduced motion), focus moves to the other button, and the choice
   is kept per browser (`minutes.nav` in localStorage). Toasts re-centre over the page.
+- **Icon rail (same day, Anirudh: "when the side panel is closed it is not showing anything"):**
+  collapsing no longer hides the sidebar. It folds into a 72 px rail with the burger, the Z tile
+  and the section icons; labels show as a tip on hover and keyboard focus, and the action-items
+  count is a badge. Checked at 1440 px light and dark, keyboard Tab, and the 900 px top bar.
+  Then (Anirudh: "the logo should be at top separated from the tabs"): the logo has its own top
+  band with a hairline under it, and the collapsed burger sits just outside the rail beside it.
+  Finally (Anirudh, with Gemini's sidebar as the model): the burger became a panel button at the
+  right of the logo band ("Close sidebar"); in the rail it sits under the Z tile and replaces it
+  on hover or focus ("Open sidebar"), so nothing floats over the page any more. Settings moved to
+  the foot of the sidebar on wide screens.
+- **Settings spacing (same day, Anirudh: "spacing is not correct"):** the two Settings columns no
+  longer share row heights, so short cards (Language, Appearance, Calendar) leave no empty gap;
+  each column stacks its sections 28 px apart (CSS columns, `break-inside: avoid`). His screen
+  recording could not be opened (the macOS temporary file was gone), so this follows his
+  screenshots; confirm against the video.
 - **Narrow screens unchanged:** the tablet top bar and phone tab bar always show every section;
   the stored choice is ignored there.
 - **Width:** library pages no longer stop at 1180 px. Settings puts its sections two side by side

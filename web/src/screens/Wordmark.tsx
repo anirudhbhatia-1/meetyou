@@ -8,7 +8,7 @@ export function WordmarkText() {
       <span className="wordmark-glyph" aria-hidden="true">
         {PRODUCT_NAME.charAt(0)}
       </span>
-      {PRODUCT_NAME}
+      <span className="wordmark-name">{PRODUCT_NAME}</span>
     </>
   );
 }

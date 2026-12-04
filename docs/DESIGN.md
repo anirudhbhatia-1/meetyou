@@ -117,13 +117,18 @@ In the call (Meet tab)
 ```
 
 - Sidebar shown by default on ≥ 1100 px; current item highlighted; Meeting detail highlights
-  **Meetings**. A 40 px three-line button left of the wordmark hides it (2026-12-04): the column
-  closes in 200 ms (none with reduced motion), the page takes the full width, and the same button
-  with the wordmark stays at the top left to show it again (`aria-expanded`, labels "Hide
-  sidebar" / "Show sidebar", focus moves to the other button). Kept per browser. Below 1100 px
+  **Meetings**. The wordmark sits in its own top band, a hairline above the sections; **Settings**
+  sits at the foot of the sidebar. A 40 px round panel button at the right of the band closes it
+  (2026-12-04, modelled on Gemini's sidebar at Anirudh's request) into a 72 px **icon rail** over
+  200 ms (none with reduced motion): the Z tile alone in the band, then the section icons, the
+  current one highlighted, the open-items count as a small accent badge. In the rail the panel
+  button shares the Z tile's spot and replaces it on hover or keyboard focus. Icon-only controls
+  get an ink tip on hover and focus ("Close sidebar" below the button; "Open sidebar" and the
+  section names beside the rail); labels stay the accessible names (`aria-expanded`). Kept per browser. Below 1100 px
   the top bar and phone tab bar always show every section.
-- Library pages fill the main column (no 1180 px cap). Settings shows sections two per row once
-  each can be 520 px wide.
+- Library pages fill the main column (no 1180 px cap). Settings shows sections in two columns once
+  each can be 520 px wide; each column stacks its sections at their own height (no shared rows,
+  so a short card leaves no gap), reading down the first column, then the second.
 - **Back** in Meeting detail returns to Meetings with the previous search and filter intact.
 - `Esc` closes any overlay and cancels rename.
 - The prototype's "Live side panel" sidebar item is a **preview/tutorial only**. In production it is
@@ -337,11 +342,26 @@ where required." + link to a short explainer. **Continue** disabled until checke
 "Join a Google Meet call and press Start." · 3-step illustration (join → Start → notes) ·
 **Close this tab**.
 
-### 7.6 Landing page (web root; body 2026-12-04, closing footer 2026-12-02)
+### 7.6 Landing page (web root; body and header 2026-12-04, closing footer 2026-12-02)
 Shown signed out at the site root and signed in at `#/welcome` (a deep link signed out keeps the
 short sign-in card). **Body**, on the sheet:
-- **Header:** the wordmark; section buttons Sample notes · How it works · Privacy · FAQ (hidden
-  under 861 px); the account action: "Sign in with Google" (secondary) or "Open your library".
+- **Header (2026-12-04):** sticky over the whole page, footer included. At the top of the page it
+  is a flat bar with no background, its content lined up with the page's edges; once the page has
+  scrolled (more than 8 px) it turns over 260 ms (none with reduced motion) into a floating pill
+  (surface at 86 % with blur, hairline, soft shadow, 10 px from the top, 50 px tall, max 1120 px).
+  Compact, like a product site's header: the wordmark at 22 px (20 px under 551 px), 14 px links
+  36 px tall (44 px on touch screens), a 36 px account button; centred **Features ▾** · How it works · Privacy · FAQ
+  (hidden under 861 px); the account action on the right, primary: "Sign in with Google" or "Open
+  your library". Section targets scroll to 84 px below the top so the pill does not cover them.
+- **Features menu:** a disclosure (button with `aria-expanded`, not an ARIA menu) that opens on
+  mouse hover (closes 160 ms after the pointer leaves), on click, Enter or Space; Esc returns
+  focus to the button; a click outside or focus leaving closes it. A compact 620 px panel centred under
+  the pill: four rows, each a 40 × 36 Moonrise tile with an 18 px icon, a 14 px title and one 13 px line, that scroll to the
+  section showing them (Notes with sources → sample; Live transcript and Your notes lead → How it
+  works; Your recordings → Privacy), with a 3 px accent bar on hover/focus; and a featured card
+  "Ask this meeting" **New** with a small picture of a question and a cited answer, "Ask about one
+  meeting and get answers that point to the transcript." → Try it in your library. Fades in over
+  160 ms (none with reduced motion).
 - **Hero:** kicker "Bot-free notes for Google Meet"; H1 "Meeting notes that understand
   *Hinglish*"; "Nothing joins your call. Zeno records Google Meet from your Chrome and links every
   decision and action item back to what was said."; primary **Sign in with Google** (signed in:

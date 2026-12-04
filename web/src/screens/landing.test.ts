@@ -40,6 +40,19 @@ describe('landing page', () => {
     }
   });
 
+  it('has a floating header with a closed Features menu outside the page sheet', () => {
+    const html = renderToStaticMarkup(createElement(Landing, { signedIn: true }));
+
+    // The header comes before the sheet, so it can stay on screen down to the footer.
+    expect(html.indexOf('class="lp-nav"')).toBeLessThan(html.indexOf('class="lp-sheet"'));
+    expect(html).toContain('aria-expanded="false" aria-controls="lp-features"');
+    expect(html).toContain('id="lp-features" class="lp-menu" hidden=""');
+    for (const title of ['Notes with sources', 'Live transcript', 'Your notes lead']) {
+      expect(html).toContain(title);
+    }
+    expect(html).toContain('Ask this meeting');
+  });
+
   it('links signed-in users to the library and its main destinations', () => {
     const html = renderToStaticMarkup(createElement(Landing, { signedIn: true }));
 

@@ -1,4 +1,4 @@
-import { Banner, Button, Icon } from '@meetyou/ui';
+import { Banner, Button, Icon, type IconName } from '@meetyou/ui';
 import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 
 import { href, type Route } from '../lib/router.ts';
@@ -24,6 +24,34 @@ const SECTIONS = [
   ['lp-privacy', 'Privacy'],
   ['lp-faq', 'FAQ'],
 ] as const;
+
+/** The header's Features menu: each item scrolls to the part of the page that shows it. */
+const FEATURES: { section: string; title: string; text: string; icon: IconName }[] = [
+  {
+    section: 'lp-sample',
+    title: 'Notes with sources',
+    text: 'Every decision and action item links to what was said.',
+    icon: 'square-check',
+  },
+  {
+    section: 'lp-how',
+    title: 'Live transcript',
+    text: 'English, Hindi and Hinglish, as people speak.',
+    icon: 'mic',
+  },
+  {
+    section: 'lp-how',
+    title: 'Your notes lead',
+    text: 'Jot a few words and the summary follows them.',
+    icon: 'pencil',
+  },
+  {
+    section: 'lp-privacy',
+    title: 'Your recordings',
+    text: 'Deleted after 7 days by default, or sooner.',
+    icon: 'shield',
+  },
+];
 
 /** Short, factual answers to what people ask before recording a work call. */
 const FAQ = [
@@ -90,7 +118,7 @@ function GoLink({ auth, to, children }: { auth: LandingProps; to: Route; childre
 }
 
 function accountAction(props: LandingProps, size: 'md' | 'lg') {
-  const className = size === 'lg' ? 'btn btn-primary btn-lg' : 'btn btn-secondary btn-md';
+  const className = size === 'lg' ? 'btn btn-primary btn-lg' : 'btn btn-primary btn-md';
   if (props.signedIn) {
     return (
       <a className={className} href={href({ screen: 'home' })}>
@@ -100,13 +128,124 @@ function accountAction(props: LandingProps, size: 'md' | 'lg') {
   }
   return (
     <Button
-      variant={size === 'lg' ? 'primary' : 'secondary'}
+      variant="primary"
       size={size}
       disabled={props.busy}
       onClick={() => props.onSignIn(href({ screen: 'home' }))}
     >
       <GoogleMark /> {props.busy ? 'Signing in…' : 'Sign in with Google'}
     </Button>
+  );
+}
+
+/**
+ * Disclosure menu (not an ARIA menu): opens on hover with a mouse, and on click, Enter or Space;
+ * Esc, a click outside or moving focus away closes it.
+ */
+function FeaturesMenu({ auth }: { auth: LandingProps }) {
+  const [open, setOpen] = useState(false);
+  const item = useRef<HTMLLIElement>(null);
+  const button = useRef<HTMLButtonElement>(null);
+  const closeTimer = useRef<number | undefined>(undefined);
+  // A hover that opened the menu must not let the following click close it again.
+  const openedByHover = useRef(false);
+
+  const cancelClose = () => window.clearTimeout(closeTimer.current);
+  useEffect(() => cancelClose, []);
+  useEffect(() => {
+    if (!open) return;
+    const outside = (e: PointerEvent) => {
+      if (!item.current?.contains(e.target as Node)) setOpen(false);
+    };
+    document.addEventListener('pointerdown', outside);
+    return () => document.removeEventListener('pointerdown', outside);
+  }, [open]);
+
+  const go = (section: string) => {
+    setOpen(false);
+    scrollToSection(section);
+  };
+
+  return (
+    <li
+      ref={item}
+      className="lp-menu-item"
+      onPointerEnter={(e) => {
+        if (e.pointerType !== 'mouse') return;
+        cancelClose();
+        // Read the latest state in the updater: a click can follow before React re-renders.
+        setOpen((was) => {
+          if (!was) openedByHover.current = true;
+          return true;
+        });
+      }}
+      onPointerLeave={(e) => {
+        if (e.pointerType !== 'mouse') return;
+        closeTimer.current = window.setTimeout(() => setOpen(false), 160);
+      }}
+      onKeyDown={(e) => {
+        if (e.key === 'Escape' && open) {
+          setOpen(false);
+          button.current?.focus();
+        }
+      }}
+      onBlur={(e) => {
+        if (!item.current?.contains(e.relatedTarget as Node | null)) setOpen(false);
+      }}
+    >
+      <button
+        ref={button}
+        type="button"
+        className="lp-menu-button"
+        aria-expanded={open}
+        aria-controls="lp-features"
+        onClick={() => {
+          if (openedByHover.current) {
+            openedByHover.current = false;
+            setOpen(true);
+            return;
+          }
+          setOpen((was) => !was);
+        }}
+      >
+        Features <Icon name="chevron-down" size={14} />
+      </button>
+      <div id="lp-features" className="lp-menu" hidden={!open}>
+        <ul className="lp-menu-list">
+          {FEATURES.map((feature) => (
+            <li key={feature.title}>
+              <button type="button" onClick={() => go(feature.section)}>
+                <span className="lp-menu-tile" aria-hidden="true">
+                  <Icon name={feature.icon} size={18} />
+                </span>
+                <span className="lp-menu-text">
+                  <span className="lp-menu-title">{feature.title}</span>
+                  <span className="lp-menu-desc">{feature.text}</span>
+                </span>
+              </button>
+            </li>
+          ))}
+        </ul>
+        <div className="lp-menu-feature">
+          <div className="lp-menu-art" aria-hidden="true">
+            <p className="lp-menu-q">What did we decide about the rollout?</p>
+            <p className="lp-menu-a">
+              Move it to next sprint, so there&rsquo;s time for QA.{' '}
+              <span className="lp-menu-cite num">04:12</span>
+            </p>
+          </div>
+          <p className="lp-menu-feature-title">
+            Ask this meeting <span className="lp-menu-new">New</span>
+          </p>
+          <p className="lp-menu-desc">
+            Ask about one meeting and get answers that point to the transcript.
+          </p>
+          <GoLink auth={auth} to={{ screen: 'meetings' }}>
+            Try it in your library <Icon name="chevron-right" size={14} />
+          </GoLink>
+        </div>
+      </div>
+    </li>
   );
 }
 
@@ -184,29 +323,44 @@ function usePinnedFooter() {
   return { ref, pinned };
 }
 
+/** True once the page has scrolled: the header turns from a flat bar into a floating pill. */
+function useScrolled() {
+  const [scrolled, setScrolled] = useState(false);
+  useEffect(() => {
+    const check = () => setScrolled(window.scrollY > 8);
+    check();
+    window.addEventListener('scroll', check, { passive: true });
+    return () => window.removeEventListener('scroll', check);
+  }, []);
+  return scrolled;
+}
+
 export function Landing(props: LandingProps) {
   const footer = usePinnedFooter();
+  const scrolled = useScrolled();
   return (
     <div className="lp">
+      {/* Outside the sheet, so it stays on screen down to the footer. Flat at the top of the
+          page, a floating pill once scrolled. */}
+      <header className={scrolled ? 'lp-nav lp-nav-scrolled' : 'lp-nav'}>
+        <nav className="lp-nav-in" aria-label="Main">
+          <a className="lp-mark" href={href({ screen: props.signedIn ? 'home' : 'welcome' })}>
+            <WordmarkText />
+          </a>
+          <ul className="lp-nav-links">
+            <FeaturesMenu auth={props} />
+            {SECTIONS.filter(([id]) => id !== 'lp-sample').map(([id, label]) => (
+              <li key={id}>
+                <button type="button" onClick={() => scrollToSection(id)}>
+                  {label}
+                </button>
+              </li>
+            ))}
+          </ul>
+          <div className="lp-nav-end">{accountAction(props, 'md')}</div>
+        </nav>
+      </header>
       <div className="lp-sheet">
-        <header className="lp-nav">
-          <nav className="lp-wrap lp-nav-in" aria-label="Main">
-            <a className="lp-mark" href={href({ screen: props.signedIn ? 'home' : 'welcome' })}>
-              <WordmarkText />
-            </a>
-            <ul className="lp-nav-links">
-              {SECTIONS.map(([id, label]) => (
-                <li key={id}>
-                  <button type="button" onClick={() => scrollToSection(id)}>
-                    {label}
-                  </button>
-                </li>
-              ))}
-            </ul>
-            {accountAction(props, 'md')}
-          </nav>
-        </header>
-
         <main>
           <section className="lp-wrap lp-hero" aria-labelledby="lp-title">
             <div className="lp-intro">

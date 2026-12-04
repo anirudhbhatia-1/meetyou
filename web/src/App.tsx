@@ -10,7 +10,7 @@ import { Banner, Button, SkeletonRows, ToastProvider } from '@meetyou/ui';
 import { Analytics, AnalyticsContext } from './lib/analytics.ts';
 import { ApiContext } from './lib/api-context.ts';
 import { useOnline } from './lib/online.ts';
-import { href, parseRoute, useRoute } from './lib/router.ts';
+import { parseRoute, useRoute } from './lib/router.ts';
 import { loadRuntimeConfig } from './lib/runtime-config.ts';
 import { useAsync } from './lib/useAsync.ts';
 import { ActionItems } from './screens/ActionItems.tsx';
@@ -21,7 +21,6 @@ import { MeetingDetail } from './screens/MeetingDetail.tsx';
 import { Meetings } from './screens/Meetings.tsx';
 import { Settings } from './screens/Settings.tsx';
 import { NavToggle, Sidebar, useNavOpen } from './screens/Sidebar.tsx';
-import { WordmarkText } from './screens/Wordmark.tsx';
 import { SignIn } from './screens/SignIn.tsx';
 
 type Boot =
@@ -187,7 +186,6 @@ function Library({ api, onSignOut }: { api: LibraryApi; onSignOut: () => void })
   const open = useAsync(() => api.listActionItems('open'), []);
   const refreshCount = open.reload;
   const nav = useNavOpen();
-  const toggle = <NavToggle open={nav.open} onToggle={nav.toggle} focusRef={nav.focusRef} />;
 
   return (
     <ApiContext.Provider value={api}>
@@ -200,18 +198,9 @@ function Library({ api, onSignOut }: { api: LibraryApi; onSignOut: () => void })
               <Sidebar
                 route={route}
                 openActions={open.data?.length ?? null}
-                toggle={nav.open ? toggle : undefined}
+                toggle={<NavToggle open={nav.open} onToggle={nav.toggle} />}
               />
               <main className="main">
-                {!nav.open && (
-                  // Hidden sidebar: the show button and the wordmark stay at the top of the page.
-                  <div className="nav-bar">
-                    {toggle}
-                    <a className="wordmark" href={href({ screen: 'home' })}>
-                      <WordmarkText />
-                    </a>
-                  </div>
-                )}
                 {!online && (
                   // DESIGN §16 offline banner. Pages show what they already loaded; nothing is cached
                   // across reloads yet, so the text does not promise saved meetings.

@@ -21,27 +21,66 @@
   outline-offset: 4px;
 }
 .lp [tabindex='-1'] {
-  scroll-margin-top: 28px;
+  /* Clears the floating header. */
+  scroll-margin-top: 84px;
 }
+/* Header: at the top of the page a flat bar across the full width, its content lined up with the
+   page; once scrolled, a floating pill that stays on screen down to the footer. It sits over the
+   sheet (negative margin), so the page starts under it. */
 .lp-nav {
-  border-bottom: 1px solid var(--hairline);
+  position: sticky;
+  top: 0;
+  z-index: 30;
+  height: 68px;
+  margin-bottom: -68px;
+  padding-top: 10px;
+  pointer-events: none;
 }
 .lp-nav-in {
-  min-height: 76px;
-  display: flex;
+  --lp-gutter: clamp(20px, 5vw, 68px);
+  position: relative;
+  pointer-events: auto;
+  width: min(100% - 2 * var(--lp-gutter), 1220px - 2 * var(--lp-gutter));
+  min-height: 48px;
+  margin-inline: auto;
+  padding: 6px 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
   align-items: center;
-  justify-content: space-between;
   gap: 12px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  box-shadow: none;
+  transition:
+    width 260ms ease,
+    padding 260ms ease,
+    background-color 260ms ease,
+    border-color 260ms ease,
+    box-shadow 260ms ease;
+}
+.lp-nav-scrolled .lp-nav-in {
+  width: min(100% - 2 * clamp(12px, 3vw, 40px), 1120px);
+  padding: 6px 6px 6px 16px;
+  border-color: var(--hairline);
+  background: color-mix(in srgb, var(--surface) 86%, transparent);
+  -webkit-backdrop-filter: blur(18px) saturate(1.6);
+  backdrop-filter: blur(18px) saturate(1.6);
+  box-shadow: 0 8px 24px rgba(20, 20, 28, 0.07);
+}
+.lp-nav-end {
+  justify-self: end;
 }
 .lp-mark {
+  justify-self: start;
   display: inline-flex;
   align-items: center;
-  min-height: 44px;
-  gap: 10px;
+  min-height: 36px;
+  gap: 8px;
   border-radius: var(--radius-row);
   color: var(--ink);
-  font: 600 22px/1 var(--font-sans);
-  letter-spacing: -0.035em;
+  font: 650 22px/1 var(--font-sans);
+  letter-spacing: -0.04em;
   text-decoration: none;
 }
 .lp-nav-links,
@@ -53,21 +92,198 @@
 }
 .lp-nav-links {
   display: flex;
-  gap: 8px;
+  gap: 4px;
 }
-.lp-nav-links button {
+.lp-nav-links > li > button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   border: 0;
   background: none;
-  min-height: 44px;
+  min-height: 36px;
   padding: 0 12px;
   border-radius: var(--radius-pill);
   font: inherit;
   font-size: 14px;
-  color: var(--ink-2);
+  color: var(--ink);
   cursor: pointer;
 }
-.lp-nav-links button:hover {
+.lp-nav-links > li > button:hover,
+.lp-menu-button[aria-expanded='true'] {
   background: var(--hairline-2);
+}
+.lp-menu-button svg {
+  color: var(--muted);
+  transition: transform 160ms ease;
+}
+.lp-menu-button[aria-expanded='true'] svg {
+  transform: rotate(180deg);
+}
+
+/* Features menu: feature list on the left, one featured card on the right. Positioned against the
+   header pill, centred under it. */
+.lp-menu {
+  position: absolute;
+  top: calc(100% + 10px);
+  left: 50%;
+  width: min(100vw - 32px, 620px);
+  translate: -50% 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
+  gap: 16px;
+  padding: 12px;
+  border: 1px solid var(--hairline);
+  border-radius: 16px;
+  background: var(--surface);
+  box-shadow: 0 18px 44px rgba(20, 20, 28, 0.14);
+  opacity: 1;
+  transition:
+    opacity 160ms ease,
+    translate 160ms ease;
+}
+@starting-style {
+  .lp-menu {
+    opacity: 0;
+    translate: -50% -6px;
+  }
+}
+.lp-menu[hidden] {
+  display: none;
+}
+/* The gap between header and menu still counts as "over the menu" for the hover. */
+.lp-menu::before {
+  content: '';
+  position: absolute;
+  inset: -12px 0 auto;
+  height: 12px;
+}
+.lp-menu-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 2px;
+}
+.lp-menu-list button {
+  position: relative;
+  width: 100%;
+  display: grid;
+  grid-template-columns: 40px minmax(0, 1fr);
+  align-items: center;
+  gap: 12px;
+  padding: 8px 10px 8px 14px;
+  border: 0;
+  border-radius: var(--radius-inner);
+  background: none;
+  font: inherit;
+  text-align: left;
+  color: var(--ink);
+  cursor: pointer;
+}
+.lp-menu-list button::before {
+  content: '';
+  position: absolute;
+  left: 4px;
+  top: 50%;
+  width: 3px;
+  height: 0;
+  border-radius: 2px;
+  background: var(--olive);
+  translate: 0 -50%;
+  transition: height 160ms ease;
+}
+.lp-menu-list button:hover,
+.lp-menu-list button:focus-visible {
+  background: var(--hairline-2);
+}
+.lp-menu-list button:hover::before,
+.lp-menu-list button:focus-visible::before {
+  height: 60%;
+}
+.lp-menu-tile {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 36px;
+  border-radius: var(--radius-inner);
+  background: var(--moonrise);
+  box-shadow: inset 0 0 0 1px var(--glass-edge);
+  color: var(--ink);
+}
+.lp-menu-text {
+  display: grid;
+  gap: 1px;
+}
+.lp-menu-title,
+.lp-menu-feature-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.lp-menu-desc {
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--ink-2);
+}
+.lp-menu-feature {
+  display: grid;
+  align-content: start;
+  gap: 4px;
+}
+/* A small picture of an answer with its source, on the Moonrise gradient. */
+.lp-menu-art {
+  display: grid;
+  align-content: center;
+  gap: 8px;
+  min-height: 132px;
+  padding: 16px;
+  margin-bottom: 8px;
+  border-radius: var(--radius-inner);
+  background: var(--moonrise);
+  color: #14141c;
+}
+.lp-menu-q,
+.lp-menu-a {
+  max-width: 30ch;
+  padding: 7px 11px;
+  border-radius: 12px;
+  font-size: 12px;
+  line-height: 1.4;
+}
+.lp-menu-q {
+  justify-self: end;
+  background: rgba(20, 20, 28, 0.86);
+  color: #f1f0f6;
+}
+.lp-menu-a {
+  justify-self: start;
+  background: rgba(255, 255, 255, 0.88);
+}
+.lp-menu-cite {
+  display: inline-block;
+  padding: 0 6px;
+  border-radius: var(--radius-pill);
+  background: #f3e4ea;
+  color: #6b3446;
+  font-size: 11px;
+}
+.lp-menu-feature-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.lp-menu-new {
+  padding: 1px 8px;
+  border-radius: var(--radius-pill);
+  background: var(--olive-tint);
+  color: var(--olive-ink);
+  font-size: 11px;
+  font-weight: 600;
+}
+.lp-menu-feature .lp-go {
+  justify-self: start;
+  min-height: 32px;
+  font-size: 13px;
 }
 
 .lp-hero {
@@ -278,6 +494,7 @@
 .lp-sheet {
   position: relative;
   z-index: 1;
+  padding-top: 68px;
   background: var(--paper);
   border-radius: 0 0 36px 36px;
   border-bottom: 1px solid var(--hairline);
@@ -434,6 +651,9 @@
   .lp-nav-links {
     display: none;
   }
+  .lp-nav-in {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
   .lp-hero,
   .lp-section {
     grid-template-columns: minmax(0, 1fr);
@@ -462,8 +682,8 @@
   }
 }
 @media (max-width: 550px) {
-  .lp-nav-in {
-    min-height: 64px;
+  .lp-mark {
+    font-size: 20px;
   }
   .lp-hero {
     gap: 28px;
@@ -484,12 +704,19 @@
 }
 /* Touch screens: the header's account button gets the 44 px minimum tap target too. */
 @media (pointer: coarse) {
-  .lp-nav .btn {
+  .lp-nav .btn,
+  .lp-nav-links > li > button {
     min-height: 44px;
   }
 }
 @media (prefers-reduced-motion: reduce) {
   .lp-end-pinned {
     position: relative;
+  }
+  .lp-nav-in,
+  .lp-menu,
+  .lp-menu-button svg,
+  .lp-menu-list button::before {
+    transition: none;
   }
 }
