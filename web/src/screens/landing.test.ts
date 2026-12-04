@@ -13,11 +13,31 @@ describe('landing page', () => {
 
     expect(html).toContain('Explore sample notes');
     expect(html).toContain('Sign in with Google');
-    expect(html).toContain('isn’t listed on the Chrome Web Store yet');
+    expect(html).toContain('isn’t on the Chrome Web Store yet');
+    // In the hero, sign-in is the primary action and the sample is the secondary one.
+    const hero = html.slice(html.indexOf('id="lp-title"'), html.indexOf('id="lp-sample"'));
+    expect(hero.indexOf('btn-primary')).toBeGreaterThan(-1);
+    expect(hero.indexOf('Sign in with Google')).toBeLessThan(hero.indexOf('Explore sample notes'));
     expect(html).toContain('aria-controls="lp-source" aria-pressed="true">04:12');
     expect(html).toContain('aria-controls="lp-source" aria-pressed="false">04:28');
     expect(html).toContain('id="lp-source"');
     expect(html).toContain('Rollout next sprint mein rakhte hain');
+  });
+
+  it('answers the questions people ask before recording, collapsed by default', () => {
+    const html = renderToStaticMarkup(createElement(Landing, { signedIn: true }));
+
+    expect(html.match(/<details>/g)).toHaveLength(5);
+    expect(html).not.toContain('<details open');
+    for (const question of [
+      'Does anything join my call?',
+      'Do others in the call need to agree?',
+      'Who can see my recordings?',
+      'Does it work for Hindi and Hinglish?',
+      'Is it free?',
+    ]) {
+      expect(html).toContain(`<summary>${question}</summary>`);
+    }
   });
 
   it('links signed-in users to the library and its main destinations', () => {

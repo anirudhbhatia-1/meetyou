@@ -334,20 +334,27 @@ where required." + link to a short explainer. **Continue** disabled until checke
 ### 7.6 Landing page (web root; body 2026-12-04, closing footer 2026-12-02)
 Shown signed out at the site root and signed in at `#/welcome` (a deep link signed out keeps the
 short sign-in card). **Body**, on the sheet:
-- **Header:** the wordmark; section buttons Sample notes · How it works · Privacy (hidden under
-  861 px); the account action: "Sign in with Google" (secondary) or "Open your library".
+- **Header:** the wordmark; section buttons Sample notes · How it works · Privacy · FAQ (hidden
+  under 861 px); the account action: "Sign in with Google" (secondary) or "Open your library".
 - **Hero:** kicker "Bot-free notes for Google Meet"; H1 "Meeting notes that understand
-  *Hinglish*"; "Zeno records your Google Meet calls from Chrome and links decisions and action items
-  back to the transcript."; primary **Explore sample notes** (scrolls to the sample); "The extension
-  isn't listed on the Chrome Web Store yet." until a store link exists (`CHROME_STORE_URL`).
-- **Sample meeting card** "Launch planning": two notes (Decision, Action item), each with a
+  *Hinglish*"; "Nothing joins your call. Zeno records Google Meet from your Chrome and links every
+  decision and action item back to what was said."; primary **Sign in with Google** (signed in:
+  **Open your library**) and secondary **Explore sample notes** (scrolls to the sample); "Zeno is in
+  testing: the Chrome extension isn't on the Chrome Web Store yet, so testers get it from the Zeno
+  team." until a store link exists (`CHROME_STORE_URL`).
+- **Sample meeting card** "Launch planning", captioned "Said in Hinglish, noted in English.": two
+  notes (Decision, Action item), each with a
   timestamp button (`aria-pressed`, controls the excerpt) that swaps the transcript excerpt below
   (speaker · time, the Hinglish line, `lang="hi-Latn"`). Synthetic content only.
 - **How it works:** Start from your Meet tab · Jot down what matters · Review the meeting
   (→ View your meetings).
-- **Privacy** "Your recordings, your choice": 7-day default, 30 days or delete once notes are
-  ready, export and delete (→ Open settings). Signed out, library links start sign-in and return
-  to that screen.
+- **Privacy** "Your recordings, your choice": three facts (7-day default, 30 days or deletion once
+  notes are ready; Zeno never trains AI models on your meetings; export or delete any meeting) →
+  Open settings. Signed out, library links start sign-in and return to that screen.
+- **Questions:** five collapsed `<details>` rows (Does anything join my call? · Do others in the
+  call need to agree? · Who can see my recordings? · Does it work for Hindi and Hinglish? · Is it
+  free?) with one- or two-sentence factual answers. The consent answer says Zeno posts no notice,
+  so the user tells everyone first (the Meet chat notice is off, §9 2026-11-09).
 - Every link and button is at least 44 px tall on touch screens.
 
 **Closing footer.** Anirudh asked for an end like two reference sites (a curtain-reveal dark footer; a giant wordmark

@@ -62,7 +62,10 @@ function Row({
   );
 }
 
-/** FR-SET-06: who processes what. Kept in step with ADR-0001 (STT) and ADR-0007 (summaries). */
+/**
+ * FR-SET-06: who processes what. Kept in step with ADR-0001 (STT), ADR-0007 (summaries) and
+ * ADR-0012 (Azure hosting, Supabase Postgres).
+ */
 const PROCESSORS = [
   { role: 'Speech to text', vendor: 'Deepgram Nova-3, United States', terms: 'Never trains' },
   {
@@ -71,8 +74,13 @@ const PROCESSORS = [
     terms: 'Never trains',
   },
   {
-    role: 'Hosting and storage, including video',
-    vendor: 'Google Cloud, Mumbai',
+    role: 'Hosting and storage, including audio and video',
+    vendor: 'Microsoft Azure, Central India',
+    terms: 'Never trains',
+  },
+  {
+    role: 'Database: transcripts, notes and summaries',
+    vendor: 'Supabase, Mumbai',
     terms: 'Never trains',
   },
 ] as const;

@@ -22,6 +22,31 @@ const SECTIONS = [
   ['lp-sample', 'Sample notes'],
   ['lp-how', 'How it works'],
   ['lp-privacy', 'Privacy'],
+  ['lp-faq', 'FAQ'],
+] as const;
+
+/** Short, factual answers to what people ask before recording a work call. */
+const FAQ = [
+  {
+    q: 'Does anything join my call?',
+    a: 'No. Zeno runs in your Chrome and records your microphone and the Meet tab. No bot joins, and nobody else in the call sees Zeno.',
+  },
+  {
+    q: 'Do others in the call need to agree?',
+    a: 'Yes. Zeno doesn’t post a notice in the call, so tell everyone and get their agreement before you press Start.',
+  },
+  {
+    q: 'Who can see my recordings?',
+    a: 'Only you, signed in with your Google account. You can export or delete any meeting.',
+  },
+  {
+    q: 'Does it work for Hindi and Hinglish?',
+    a: 'Yes. English, Hindi and Hinglish, even mixed in one sentence. Hindi shows in Roman script unless you choose Devanagari in Settings.',
+  },
+  {
+    q: 'Is it free?',
+    a: 'Yes, while Zeno is being tested.',
+  },
 ] as const;
 
 const SAMPLE_NOTES = [
@@ -96,7 +121,7 @@ function SampleNotes() {
           Launch planning
         </h2>
         <p id="lp-sample-help" className="lp-muted">
-          Choose a timestamp to see what was said.
+          Said in Hinglish, noted in English. Choose a timestamp to see what was said.
         </p>
       </header>
       <ul className="lp-notes">
@@ -165,18 +190,24 @@ export function Landing(props: LandingProps) {
                 <span>Meeting notes</span> that understand <em>Hinglish</em>
               </h1>
               <p className="lp-lede">
-                Zeno records your Google Meet calls from Chrome and links decisions and action items
-                back to the transcript.
+                Nothing joins your call. Zeno records Google Meet from your Chrome and links every
+                decision and action item back to what was said.
               </p>
               {!props.signedIn && props.failed && (
                 <Banner tone="error">Sign-in didn&rsquo;t finish. Try signing in again.</Banner>
               )}
-              <Button variant="primary" size="lg" onClick={() => scrollToSection('lp-sample')}>
-                Explore sample notes <Icon name="chevron-right" size={16} />
-              </Button>
+              <div className="lp-ctas">
+                {accountAction(props, 'lg')}
+                <Button variant="secondary" size="lg" onClick={() => scrollToSection('lp-sample')}>
+                  Explore sample notes
+                </Button>
+              </div>
               <p className="lp-muted">
                 {CHROME_STORE_URL === null ? (
-                  <>The extension isn&rsquo;t listed on the Chrome Web Store yet.</>
+                  <>
+                    Zeno is in testing: the Chrome extension isn&rsquo;t on the Chrome Web Store
+                    yet, so testers get it from the Zeno team.
+                  </>
                 ) : (
                   <a href={CHROME_STORE_URL}>Get the Chrome extension</a>
                 )}
@@ -224,14 +255,33 @@ export function Landing(props: LandingProps) {
               <p>Choose how long to keep audio and video.</p>
             </div>
             <div>
-              <p>
-                Recordings expire after 7 days by default. In Settings, you can keep them for 30
-                days or have them deleted once your notes are ready. You can also export or delete
-                meetings from your library.
-              </p>
+              <ul className="lp-facts">
+                <li>
+                  Recordings are deleted after 7 days by default. Choose 30 days, or deletion as
+                  soon as your notes are ready.
+                </li>
+                <li>Zeno never trains AI models on your meetings.</li>
+                <li>Export or delete any meeting from your library.</li>
+              </ul>
               <GoLink auth={props} to={{ screen: 'settings' }}>
                 Open settings <Icon name="chevron-right" size={14} />
               </GoLink>
+            </div>
+          </section>
+
+          <section className="lp-wrap lp-section" aria-labelledby="lp-faq">
+            <div className="lp-section-head">
+              <h2 id="lp-faq" tabIndex={-1}>
+                Questions
+              </h2>
+            </div>
+            <div className="lp-faq">
+              {FAQ.map((item) => (
+                <details key={item.q}>
+                  <summary>{item.q}</summary>
+                  <p>{item.a}</p>
+                </details>
+              ))}
             </div>
           </section>
         </main>
