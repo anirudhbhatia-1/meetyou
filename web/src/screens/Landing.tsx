@@ -1,5 +1,5 @@
 import { Banner, Button, Icon } from '@meetyou/ui';
-import { useState, type MouseEvent, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 
 import { href, type Route } from '../lib/router.ts';
 import { GoogleMark } from './SignIn.tsx';
@@ -160,7 +160,32 @@ function SampleNotes() {
   );
 }
 
+/**
+ * The footer is pinned under the page and revealed as the page scrolls away, but only while all of
+ * it fits on screen: a taller pinned footer keeps its top hidden under the page for good. Its
+ * height depends on the window (vw/vh type) and on zoom, so it is measured, not guessed.
+ */
+function usePinnedFooter() {
+  const ref = useRef<HTMLElement>(null);
+  const [pinned, setPinned] = useState(false);
+  useEffect(() => {
+    const footer = ref.current;
+    if (footer === null) return;
+    const check = () => setPinned(footer.offsetHeight <= window.innerHeight);
+    check();
+    const observer = new ResizeObserver(check);
+    observer.observe(footer);
+    window.addEventListener('resize', check);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener('resize', check);
+    };
+  }, []);
+  return { ref, pinned };
+}
+
 export function Landing(props: LandingProps) {
+  const footer = usePinnedFooter();
   return (
     <div className="lp">
       <div className="lp-sheet">
@@ -287,7 +312,11 @@ export function Landing(props: LandingProps) {
         </main>
       </div>
 
-      <footer className="lp-end" aria-labelledby="lp-end-title">
+      <footer
+        ref={footer.ref}
+        className={footer.pinned ? 'lp-end lp-end-pinned' : 'lp-end'}
+        aria-labelledby="lp-end-title"
+      >
         <div className="lp-wrap lp-end-in">
           <div className="lp-end-cta">
             <h2 id="lp-end-title" className="lp-end-h">
