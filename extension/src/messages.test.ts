@@ -89,6 +89,7 @@ describe('message parsers', () => {
     const line = {
       target: 'sidepanel',
       type: 'transcript',
+      sessionId: 'session-1',
       final: true,
       lane: 'them',
       text: 'haan theek hai',
@@ -102,6 +103,34 @@ describe('message parsers', () => {
     expect(parseSidePanelMessage({ ...line, lane: 'both' })).toBeNull();
     expect(parseSidePanelMessage({ ...line, speaker: null })).toEqual({ ...line, speaker: null });
     expect(parseSidePanelMessage({ ...line, speaker: 3 })).toBeNull();
+  });
+
+  it('limits provisional names to remote finals from a specific recording', () => {
+    const line = {
+      target: 'sidepanel',
+      type: 'transcript',
+      sessionId: 'session-1',
+      final: true,
+      lane: 'them',
+      text: 'haan theek hai',
+      startMs: 1200,
+      speaker: 'spk_2',
+      language: 'hi',
+    };
+    expect(parseSidePanelMessage({ ...line, speakerName: ' Asha ' })).toEqual({
+      ...line,
+      speakerName: 'Asha',
+    });
+    expect(parseSidePanelMessage({ ...line, sessionId: undefined })).toBeNull();
+    expect(parseSidePanelMessage({ ...line, speakerName: ' '.repeat(201) })).toEqual(line);
+    expect(parseSidePanelMessage({ ...line, speakerName: 'Asha', lane: 'me' })).toEqual({
+      ...line,
+      lane: 'me',
+    });
+    expect(parseSidePanelMessage({ ...line, speakerName: 'Asha', final: false })).toEqual({
+      ...line,
+      final: false,
+    });
   });
 
   it('parses capture start and status replies', () => {

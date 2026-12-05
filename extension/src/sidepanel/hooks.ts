@@ -16,16 +16,7 @@ import {
   type ConsentChoice,
   type MeetCallState,
 } from '../messages.ts';
-import {
-  EMPTY_REMOTE_ROSTER,
-  metadataRemotes,
-  observeRemoteParticipants,
-  parseParticipants,
-  parseRemoteObservation,
-  soleRemoteName,
-  type ParticipantName,
-  type RemoteRoster,
-} from './speaker-label.ts';
+import { parseParticipants, type ParticipantName } from './speaker-label.ts';
 import { applyTranscript, EMPTY_TRANSCRIPT, type TranscriptView } from './transcript-model.ts';
 
 /**
@@ -207,58 +198,6 @@ function parseReplyState(value: unknown): MeetCallState | null {
     : null;
 }
 
-/** Name a remote lane only while the observed roster supports one person for this recording. */
-export function useLiveRemoteName(
-  state: CaptureState,
-  panelTabId: number | null,
-  participants: readonly ParticipantName[],
-): string | undefined {
-  const { sessionId, startedAt, tabId } = state;
-  const scope =
-    (state.status === 'recording' ||
-      state.status === 'paused' ||
-      state.status === 'reconnecting') &&
-    tabId !== null &&
-    tabId === panelTabId &&
-    startedAt !== null &&
-    sessionId !== null
-      ? `${tabId}:${startedAt}:${sessionId}`
-      : null;
-  const [observed, setObserved] = useState<{ scope: string; roster: RemoteRoster } | null>(null);
-  useEffect(() => {
-    if (scope === null) return;
-    setObserved((previous) => ({
-      scope,
-      roster: observeRemoteParticipants(
-        previous?.scope === scope ? previous.roster : EMPTY_REMOTE_ROSTER,
-        'metadata',
-        metadataRemotes(participants),
-      ),
-    }));
-  }, [scope, participants]);
-  useEffect(() => {
-    if (scope === null || startedAt === null) return;
-    const onMessage = (message: unknown, sender: unknown): boolean => {
-      if (senderTabId(sender) !== tabId) return false;
-      const update = parseRemoteObservation(message);
-      if (update === null || update.at < startedAt) return false;
-      setObserved((previous) => ({
-        scope,
-        roster: observeRemoteParticipants(
-          previous?.scope === scope ? previous.roster : EMPTY_REMOTE_ROSTER,
-          'identified',
-          update.participants,
-          update.hasNamedTileRoster,
-        ),
-      }));
-      return false;
-    };
-    chrome.runtime.onMessage.addListener(onMessage);
-    return () => chrome.runtime.onMessage.removeListener(onMessage);
-  }, [scope, startedAt, tabId]);
-  return observed?.scope === scope ? soleRemoteName(observed.roster) : undefined;
-}
-
 export interface Levels {
   me: number | null;
   them: number;
@@ -296,21 +235,21 @@ function feedReducer(feed: LiveFeed, action: FeedAction): LiveFeed {
 
 /**
  * Levels, transcript lines and video upload progress broadcast by the offscreen document. The
- * transcript starts over when a new recording starts (a new `startedAt`).
+ * transcript starts over when a new recording starts.
  */
-export function useLiveFeed(startedAt: number | null): LiveFeed {
+export function useLiveFeed(sessionId: string | null): LiveFeed {
   const [feed, dispatch] = useReducer(feedReducer, EMPTY_FEED);
-  const lastStart = useRef(startedAt);
+  const lastSessionId = useRef(sessionId);
   useEffect(() => {
-    if (startedAt !== null && startedAt !== lastStart.current) dispatch({ type: 'reset' });
-    lastStart.current = startedAt;
-  }, [startedAt]);
+    if (sessionId !== null && sessionId !== lastSessionId.current) dispatch({ type: 'reset' });
+    lastSessionId.current = sessionId;
+  }, [sessionId]);
   useEffect(() => {
     const onMessage = (message: unknown): boolean => {
       const parsed = parseSidePanelMessage(message);
       if (parsed?.type === 'capture.levels') {
         dispatch({ type: 'levels', levels: { me: parsed.me, them: parsed.them } });
-      } else if (parsed?.type === 'transcript') {
+      } else if (parsed?.type === 'transcript' && parsed.sessionId === sessionId) {
         dispatch({ type: 'transcript', update: parsed });
       } else if (parsed?.type === 'video.upload') {
         dispatch({ type: 'upload', pending: parsed.pending, uploaded: parsed.uploaded });
@@ -319,8 +258,8 @@ export function useLiveFeed(startedAt: number | null): LiveFeed {
     };
     chrome.runtime.onMessage.addListener(onMessage);
     return () => chrome.runtime.onMessage.removeListener(onMessage);
-  }, []);
-  return feed;
+  }, [sessionId]);
+  return sessionId === lastSessionId.current ? feed : { ...feed, transcript: EMPTY_TRANSCRIPT };
 }
 
 /** DESIGN §9 session limit (FR-REC-08): one toast when the offscreen document warns. */

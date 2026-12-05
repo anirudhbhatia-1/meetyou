@@ -59,6 +59,17 @@ describe('live transcript (FR-LIV-02)', () => {
     expect(lineLang(null, 'Hello')).toBeUndefined();
   });
 
+  it('keeps a supported name on its own final rather than reusing it on another line', () => {
+    let view = applyTranscript(EMPTY_TRANSCRIPT, {
+      ...base,
+      final: true,
+      text: 'First turn.',
+      speakerName: 'Asha',
+    });
+    view = applyTranscript(view, { ...base, final: true, text: 'Second turn.', startMs: 2500 });
+    expect(visibleLines(view).map((line) => line.speakerName)).toEqual(['Asha', undefined]);
+  });
+
   it('keeps only the live tail', () => {
     let view = EMPTY_TRANSCRIPT;
     for (let i = 0; i < MAX_LIVE_LINES + 5; i++) {

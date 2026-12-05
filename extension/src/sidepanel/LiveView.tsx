@@ -34,14 +34,12 @@ const FOLLOW_SLACK_PX = 48;
 export function LiveView({
   state,
   feed,
-  remoteName,
   tab,
   notes,
   onAddedNote,
 }: {
   state: CaptureState;
   feed: LiveFeed;
-  remoteName: string | undefined;
   tab: LiveTab;
   notes: NotesStore;
   onAddedNote: () => void;
@@ -56,7 +54,7 @@ export function LiveView({
         <VideoLine state={state} />
       </div>
       {tab === 'transcript' ? (
-        <TranscriptList feed={feed} remoteName={remoteName} paused={state.status === 'paused'} />
+        <TranscriptList feed={feed} paused={state.status === 'paused'} />
       ) : (
         <NotesList notes={notes} />
       )}
@@ -272,10 +270,7 @@ function ComposerTip({ noteCount }: { noteCount: number }) {
  * The latest final line for screen readers (§20): interim text is never announced, and a burst
  * of lines collapses into the newest one after the rate limit.
  */
-function useFinalLineAnnouncement(
-  lines: ReturnType<typeof visibleLines>,
-  remoteName: string | undefined,
-): string {
+function useFinalLineAnnouncement(lines: ReturnType<typeof visibleLines>): string {
   const [text, setText] = useState('');
   const last = useRef<{ key: number | null; at: number }>({ key: null, at: 0 });
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -283,7 +278,7 @@ function useFinalLineAnnouncement(
   const spoken =
     latest === undefined
       ? ''
-      : `${latest.lane === 'me' ? 'You' : speakerLabel(latest.speaker, remoteName)}: ${latest.text}`;
+      : `${latest.lane === 'me' ? 'You' : speakerLabel(latest.speaker, latest.speakerName)}: ${latest.text}`;
   useEffect(() => {
     if (latest === undefined || latest.key === last.current.key) return;
     const key = latest.key;
@@ -303,19 +298,11 @@ function useFinalLineAnnouncement(
   return text;
 }
 
-function TranscriptList({
-  feed,
-  remoteName,
-  paused,
-}: {
-  feed: LiveFeed;
-  remoteName: string | undefined;
-  paused: boolean;
-}) {
+function TranscriptList({ feed, paused }: { feed: LiveFeed; paused: boolean }) {
   const list = useRef<HTMLDivElement>(null);
   const [following, setFollowing] = useState(true);
   const lines = visibleLines(feed.transcript);
-  const announcement = useFinalLineAnnouncement(lines, remoteName);
+  const announcement = useFinalLineAnnouncement(lines);
 
   useLayoutEffect(() => {
     const el = list.current;
@@ -341,7 +328,7 @@ function TranscriptList({
           <div key={line.key} className={`line ${line.final ? '' : 'line-interim'}`}>
             <span className={`line-who ${line.lane === 'me' ? 'line-you' : ''}`}>
               {/* Interim Roman transliteration intentionally not built: Hindi shows as the provider returns it (decision 2026-11-06). */}
-              {line.lane === 'me' ? 'You' : speakerLabel(line.speaker, remoteName)}{' '}
+              {line.lane === 'me' ? 'You' : speakerLabel(line.speaker, line.speakerName)}{' '}
               <span className="line-time num">{formatClock(line.startMs)}</span>
             </span>
             <span className="line-text" lang={lineLang(line.language, line.text)}>

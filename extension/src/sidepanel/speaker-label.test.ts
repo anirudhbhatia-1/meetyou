@@ -1,101 +1,72 @@
 import { describe, expect, it } from 'vitest';
 
-import {
-  EMPTY_REMOTE_ROSTER,
-  metadataRemotes,
-  observeRemoteParticipants,
-  parseParticipants,
-  parseRemoteObservation,
-  soleRemoteName,
-  speakerLabel,
-} from './speaker-label.ts';
+import { LiveSpeakerEvidence } from '../offscreen/live-speaker-evidence.ts';
+import { parseParticipants, speakerLabel } from './speaker-label.ts';
 
 const self = { displayName: 'Anirudh Bhatia', isSelf: true };
 const asha = { displayName: 'Asha Rao', isSelf: false };
 const ravi = { displayName: 'Ravi Kumar', isSelf: false };
-
-const metadataRoster = (participants = [self, asha]) =>
-  observeRemoteParticipants(EMPTY_REMOTE_ROSTER, 'metadata', metadataRemotes(participants));
+const FIRST_STREAM = 'spk_1_03e453bf-c87d-4d9d-a015-662f7e8934cf';
+const SECOND_STREAM = 'spk_1_7304232e-2cd0-44b8-b412-298a6c60475f';
 
 describe('live remote labels', () => {
-  it('uses a sole named remote from metadata while the tile roster is unavailable', () => {
-    const roster = metadataRoster([self, asha, { ...asha, displayName: 'ASHA  RAO' }]);
-    expect(speakerLabel('spk_1', soleRemoteName(roster))).toBe('ASHA  RAO');
+  it('requires spoken evidence even when the visible roster has one person', () => {
+    const evidence = new LiveSpeakerEvidence();
+    evidence.observeName('a', asha.displayName);
+    expect(speakerLabel(FIRST_STREAM, evidence.nameFor(1000, 1700))).toBe('Speaker 1');
+    evidence.observeSpeaker('a', 1200);
+    expect(speakerLabel(FIRST_STREAM, evidence.nameFor(1000, 1700))).toBe(asha.displayName);
+    expect(speakerLabel(FIRST_STREAM, evidence.nameFor(1450, 1730))).toBe('Speaker 1');
+    expect(speakerLabel(null, evidence.nameFor(3000, 3500))).toBe('Them');
   });
 
-  it('keeps group labels after someone leaves', () => {
-    const group = metadataRoster([self, asha, ravi]);
-    const later = observeRemoteParticipants(group, 'metadata', metadataRemotes([self, ravi]));
-    expect(speakerLabel('spk_2', soleRemoteName(later))).toBe('Speaker 2');
-    expect(speakerLabel(null, soleRemoteName(later))).toBe('Them');
+  it('labels separate clean turns independently, even under the same cluster', () => {
+    const evidence = new LiveSpeakerEvidence();
+    evidence.observeName('a', asha.displayName);
+    evidence.observeName('r', ravi.displayName);
+    evidence.observeSpeaker('a', 1200);
+    evidence.observeSpeaker('r', 2600);
+    expect(speakerLabel(FIRST_STREAM, evidence.nameFor(1100, 1700))).toBe(asha.displayName);
+    expect(speakerLabel(FIRST_STREAM, evidence.nameFor(2450, 3050))).toBe(ravi.displayName);
+    expect(speakerLabel(FIRST_STREAM, evidence.nameFor(1100, 3050))).toBe('Speaker 1');
   });
 
-  it('keeps same-named remote participants with different IDs distinct', () => {
-    const first = { participantId: '1', displayName: asha.displayName };
-    const second = { ...first, participantId: '2' };
-    const group = observeRemoteParticipants(metadataRoster(), 'identified', [first, second], true);
-    const later = observeRemoteParticipants(group, 'identified', [second], true);
-    expect(soleRemoteName(later)).toBeUndefined();
+  it('keeps unknown overlapping identities and previously observed duplicate names ambiguous', () => {
+    const evidence = new LiveSpeakerEvidence();
+    evidence.observeName('a', asha.displayName);
+    evidence.observeSpeaker('a', 1200);
+    evidence.observeSpeaker('unknown', 1300);
+    expect(evidence.nameFor(1100, 1700)).toBeUndefined();
+
+    evidence.observeName('a2', 'ASHA  RAO');
+    evidence.observeName('a', asha.displayName); // A smaller roster cannot erase a duplicate.
+    evidence.observeSpeaker('a', 3000);
+    expect(evidence.nameFor(2900, 3400)).toBeUndefined();
   });
 
-  it('retains a real tile ID when a same-name fallback comes and goes', () => {
-    const fallback = { participantId: 'p_0123abcd', displayName: 'ASHA  RAO' };
-    const real = { participantId: 'meet-1', displayName: asha.displayName };
-    let roster = observeRemoteParticipants(metadataRoster(), 'identified', [fallback], true);
-    roster = observeRemoteParticipants(roster, 'identified', [real], true);
-    roster = observeRemoteParticipants(roster, 'identified', [fallback], true);
-    expect(soleRemoteName(roster)).toBe(asha.displayName);
-
-    const other = { ...real, participantId: 'meet-2' };
-    expect(
-      soleRemoteName(observeRemoteParticipants(roster, 'identified', [other], true)),
-    ).toBeUndefined();
-    expect(
-      soleRemoteName(
-        observeRemoteParticipants(metadataRoster(), 'identified', [fallback, real], true),
-      ),
-    ).toBeUndefined();
+  it('requires marks through a longer line and refuses an uncovered interior gap', () => {
+    const evidence = new LiveSpeakerEvidence();
+    evidence.observeName('a', asha.displayName);
+    evidence.observeSpeaker('a', 1200);
+    expect(evidence.nameFor(1100, 3800)).toBeUndefined();
+    evidence.observeSpeaker('a', 3500);
+    expect(evidence.nameFor(1100, 3800)).toBe(asha.displayName);
+    evidence.observeSpeaker('a', 6600);
+    expect(evidence.nameFor(1100, 6900)).toBeUndefined();
   });
 
-  it('uses a sole named tile when metadata is absent but does not use isolated speech as a roster', () => {
-    const remote = { participantId: '1', displayName: asha.displayName };
-    const activeOnly = observeRemoteParticipants(EMPTY_REMOTE_ROSTER, 'identified', [remote]);
-    expect(soleRemoteName(activeOnly)).toBeUndefined();
-    expect(
-      soleRemoteName(observeRemoteParticipants(activeOnly, 'identified', [remote], true)),
-    ).toBe(asha.displayName);
-  });
-
-  it('counts an unnamed active identity without clearing an observed name', () => {
-    const first = { participantId: '1', displayName: asha.displayName };
-    const roster = observeRemoteParticipants(metadataRoster(), 'identified', [first], true);
-    const same = observeRemoteParticipants(roster, 'identified', [{ participantId: '1' }]);
-    expect(soleRemoteName(same)).toBe(asha.displayName);
-    const different = observeRemoteParticipants(same, 'identified', [{ participantId: '2' }]);
-    expect(soleRemoteName(different)).toBeUndefined();
-  });
-
-  it('falls back when metadata and tile evidence disagree', () => {
-    const remote = { participantId: '2', displayName: ravi.displayName };
-    const roster = observeRemoteParticipants(metadataRoster(), 'identified', [remote], true);
-    expect(speakerLabel('odd', soleRemoteName(roster))).toBe('Them');
-  });
-});
-
-describe('parseRemoteObservation', () => {
-  it('uses remote speaker signals and ignores the self tile', () => {
-    const event = {
-      type: 'meet.speaker-active',
-      participantId: '1',
-      displayName: asha.displayName,
-      at: 1000,
-    };
-    expect(parseRemoteObservation({ ...event, isSelf: true })).toBeNull();
-    expect(parseRemoteObservation({ ...event, isSelf: false })).toEqual({
-      participants: [{ participantId: '1', displayName: asha.displayName }],
-      at: 1000,
-      hasNamedTileRoster: false,
-    });
+  it('displays reused numbers without carrying names across a reconnect', () => {
+    const evidence = new LiveSpeakerEvidence();
+    evidence.observeName('a', asha.displayName);
+    evidence.observeName('r', ravi.displayName);
+    evidence.observeSpeaker('a', 1200);
+    expect(speakerLabel(FIRST_STREAM, evidence.nameFor(1000, 1500))).toBe(asha.displayName);
+    evidence.clearMarks();
+    expect(speakerLabel(SECOND_STREAM, evidence.nameFor(1100, 1700))).toBe('Speaker 1');
+    evidence.observeSpeaker('r', 1450);
+    expect(speakerLabel(SECOND_STREAM, evidence.nameFor(1300, 1800))).toBe(ravi.displayName);
+    expect(speakerLabel('spk_2', undefined)).toBe('Speaker 2');
+    expect(speakerLabel('spk_2_bad-stream', undefined)).toBe('Them');
   });
 });
 

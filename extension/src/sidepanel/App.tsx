@@ -18,7 +18,6 @@ import {
   useCaptureState,
   useLimitWarningToast,
   useLiveFeed,
-  useLiveRemoteName,
   useMeetingProgress,
   useMeetInfo,
   useNow,
@@ -35,8 +34,6 @@ import {
 } from './StateViews.tsx';
 import { useNotes } from './useNotes.ts';
 
-const NO_PARTICIPANTS = [] as const;
-
 const LIVE_STATUSES = new Set(['recording', 'paused', 'reconnecting']);
 
 /** Side panel (DESIGN §8.5–§8.7, §9): one view per recording state, header always on top. */
@@ -47,12 +44,7 @@ export function App() {
   // Recordings from before 2026-11-13 could stop with "join the call first"; any Meet page may
   // record now, so that old error turns back into Start.
   const staleNoCallError = state.error === 'no_meeting';
-  const feed = useLiveFeed(state.startedAt);
-  const remoteName = useLiveRemoteName(
-    state,
-    tabId,
-    meet.callState === 'in_call' ? meet.participants : NO_PARTICIPANTS,
-  );
+  const feed = useLiveFeed(state.sessionId);
   const notes = useNotes(state.sessionId);
   const progress = useMeetingProgress(
     state.sessionId,
@@ -87,7 +79,6 @@ export function App() {
             <LiveView
               state={state}
               feed={feed}
-              remoteName={remoteName}
               tab={tab}
               notes={notes}
               onAddedNote={() => setTab('notes')}

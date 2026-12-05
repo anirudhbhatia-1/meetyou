@@ -46,7 +46,7 @@ export function splitBySpeaker(result: SttResult): SpeakerRun[] {
   return runs;
 }
 
-/** Cluster ID stored on segments; "Speaker N" in the UI until a name is resolved (FR-SPK-03). */
-export function clusterId(speaker: number | undefined): string | undefined {
-  return speaker === undefined ? undefined : `spk_${speaker + 1}`;
+/** Provider speaker numbers reset on each stream. The UI displays the one-based number. */
+export function clusterId(speaker: number | undefined, streamId: string): string | undefined {
+  return speaker === undefined ? undefined : `spk_${speaker + 1}_${streamId}`;
 }

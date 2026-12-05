@@ -476,7 +476,10 @@ describe('splitBySpeaker', () => {
       [0, 'haan theek hai', 0, 600],
       [1, 'kal milte', 600, 1000],
     ]);
-    expect(runs.map((r) => clusterId(r.speaker))).toEqual(['spk_1', 'spk_2']);
+    expect(runs.map((r) => clusterId(r.speaker, 'stream-a'))).toEqual([
+      'spk_1_stream-a',
+      'spk_2_stream-a',
+    ]);
   });
 
   it('keeps the provider text when there is one speaker or no labels', () => {
@@ -489,9 +492,12 @@ describe('splitBySpeaker', () => {
     });
     expect(one).toHaveLength(1);
     expect(one[0]?.text).toBe('Haan, theek hai.');
-    expect(clusterId(one[0]?.speaker)).toBe('spk_3');
+    expect(clusterId(one[0]?.speaker, 'stream-a')).toBe('spk_3_stream-a');
     expect(
-      clusterId(splitBySpeaker({ final: true, text: 'ok', startMs: 0, endMs: 1 })[0]?.speaker),
+      clusterId(
+        splitBySpeaker({ final: true, text: 'ok', startMs: 0, endMs: 1 })[0]?.speaker,
+        'stream-a',
+      ),
     ).toBeUndefined();
   });
 

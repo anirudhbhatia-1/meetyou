@@ -47,6 +47,7 @@ export class TranscriptAssembler {
   finalSegments(
     lane: Lane,
     timeline: StreamTimeline,
+    streamId: string,
     result: SttResult,
   ): { segments: Segment[]; echoFlags: { flag: boolean; late: boolean }[]; invalid: number } {
     const segments: Segment[] = [];
@@ -56,13 +57,12 @@ export class TranscriptAssembler {
       const startMs = timeline.toSessionMs(run.startMs);
       const endMs = Math.max(startMs, timeline.toSessionMs(run.endMs));
       const echo = this.#echo.check(lane, startMs, endMs, run.text);
-      const speakerClusterId = lane === 'them' ? clusterId(run.speaker) : undefined;
+      const speakerClusterId = lane === 'them' ? clusterId(run.speaker, streamId) : undefined;
       const parsed = Segment.safeParse({
         id: this.#newId(),
         workspaceId: this.#workspaceId,
         meetingId: this.#meetingId,
         lane,
-        // TODO(S3-04): cluster IDs restart with each provider stream; batch resolution unifies them.
         ...(speakerClusterId !== undefined ? { speakerClusterId } : {}),
         startMs,
         endMs,

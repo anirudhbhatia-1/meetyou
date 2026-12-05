@@ -23,14 +23,19 @@ import {
   carryNames,
   coversSpeech,
   hasSpeech,
+  lineEvidence,
   MATERIAL_CHANGE,
+  speakerTurns,
   mapSegmentIds,
   transcriptChange,
 } from './align.ts';
 import { joinLaneAudio, type TimeMap } from './lane-audio.ts';
-import { applySpeakerNames, nameLiveClusters } from './naming.ts';
+import { applySpeakerNames, loadSpeakerEvidence } from './naming.ts';
 
 export const MEETING_RETRANSCRIBE = 'meeting.retranscribe';
+
+const overlaps = (a: { startMs: number; endMs: number }, b: { startMs: number; endMs: number }) =>
+  a.startMs < b.endMs && b.startMs < a.endMs;
 
 /** IDs only (ADR-0005 §3.1). */
 export const RetranscribePayload = z.object({
@@ -81,9 +86,12 @@ export function toSegments(
   batch: readonly BatchSegment[],
   time: TimeMap,
 ): NewSegment[] {
+  const passId = newUlid();
   return batch.flatMap((b) => {
     const cluster =
-      lane === 'them' && b.speaker !== undefined ? `batch_spk_${b.speaker + 1}` : undefined;
+      lane === 'them' && b.speaker !== undefined
+        ? `batch_${passId}_spk_${b.speaker + 1}`
+        : undefined;
     const words = b.words.map((w) => ({
       text: w.text,
       startMs: time.toSession(w.startMs),
@@ -231,11 +239,20 @@ export function retranscribeTask(deps: {
         // Serialized with summary writes; the meeting may have been deleted during the STT calls.
         if (!(await lockMeeting(tx, meetingId))) return null;
         const existing = await tx
-          .selectFrom('transcriptSegments')
-          .select(['id', 'lane', 'startMs', 'endMs', 'text', 'flags', 'speakerClusterId'])
-          .where('meetingId', '=', meetingId)
-          .where('lane', 'in', reread)
-          .orderBy('startMs')
+          .selectFrom('transcriptSegments as s')
+          .leftJoin('speakerClusters as c', 'c.id', 's.speakerClusterId')
+          .select([
+            's.id',
+            's.lane',
+            's.startMs',
+            's.endMs',
+            's.text',
+            's.flags',
+            'c.participantId',
+          ])
+          .where('s.meetingId', '=', meetingId)
+          .where('s.lane', 'in', reread)
+          .orderBy('s.startMs')
           .execute();
         const timed = existing.map((s) => ({
           ...s,
@@ -255,13 +272,54 @@ export function retranscribeTask(deps: {
         }
         // A successful call may return only part of the lane's speech. Preserve the whole
         // existing lane so its segments, citations and speaker clusters stay consistent.
-        const lanes = reread.filter((lane) => {
+        let lanes = reread.filter((lane) => {
           const before = timed.filter(
             (s) => s.lane === lane && !(s.flags ?? []).includes('echo') && hasSpeech(s.text),
           );
           const after = candidates.filter((s) => s.lane === lane && !s.flags.includes('echo'));
           return coversSpeech(before, after);
         });
+        const remote = timed.filter((s) => s.lane === 'them');
+        const remoteBatch = candidates.filter((s) => s.lane === 'them');
+        const carried = carryNames(
+          remote.map((s) => ({ ...s, person: s.participantId ?? undefined })),
+          remoteBatch,
+        );
+        if (lanes.includes('them') && remote.some((s) => s.participantId !== null)) {
+          const { participants, signals } = await loadSpeakerEvidence(tx, meetingId);
+          const turns = speakerTurns(signals);
+          // A name that today's marks support on its own line is automatic and is derived again
+          // for the new lines. Any other name may be a manual edit (rows carry no provenance), so
+          // it must transfer to the new lines and back, and no current mark may contradict it.
+          const protectedLines = remote.filter((s) => {
+            if (s.participantId === null) return false;
+            const evidence = lineEvidence(s, turns);
+            return typeof evidence !== 'object' || evidence.person !== s.participantId;
+          });
+          const back = carryNames(
+            remoteBatch.map((s) => ({ ...s, person: carried.get(s.id) })),
+            protectedLines,
+          );
+          const contradicts = remoteBatch.some((s) => {
+            const person = carried.get(s.id);
+            if (person === undefined || !protectedLines.some((p) => overlaps(p, s))) return false;
+            const evidence = lineEvidence(s, turns);
+            return (
+              evidence !== 'none' && (typeof evidence !== 'object' || evidence.person !== person)
+            );
+          });
+          const self = new Set(participants.filter((p) => p.isSelf).map((p) => p.id));
+          if (
+            contradicts ||
+            protectedLines.some(
+              (s) =>
+                back.get(s.id) !== s.participantId ||
+                (s.participantId !== null && self.has(s.participantId)),
+            )
+          ) {
+            lanes = lanes.filter((lane) => lane !== 'them');
+          }
+        }
         const live = timed.filter((s) => lanes.includes(s.lane));
         const fresh = candidates.filter((s) => lanes.includes(s.lane));
         const spoken = (texts: { text: string; echo: boolean }[]) =>
@@ -272,11 +330,18 @@ export function retranscribeTask(deps: {
         );
 
         if (change < MATERIAL_CHANGE) {
-          // Same words: keep the live segments (and their IDs); only name the live clusters.
+          // Align this pass's diarization to retained rows using the same coverage and
+          // conflict rules as names. The temporary voices never replace live cluster IDs.
+          const voices = carryNames(
+            remoteBatch.map((s) => ({ ...s, person: s.cluster })),
+            remote,
+          );
           return {
             replaced: false,
             change,
-            named: await nameLiveClusters(tx, meetingId),
+            named: lanes.includes('them')
+              ? await applySpeakerNames(tx, meetingId, undefined, voices)
+              : 0,
             laneCount: lanes.length,
             segmentCount: fresh.length,
           };
@@ -343,28 +408,22 @@ export function retranscribeTask(deps: {
             .execute();
         }
 
-        // Live clusters are replaced by the batch ones. A person already named on live lines (by
-        // the user or an earlier pass) carries over line by line to the batch lines that mostly
-        // repeat them; a batch cluster is never named by its majority (2026-12-04).
-        const oldClusters = await tx
-          .selectFrom('speakerClusters')
-          .select(['id', 'participantId'])
-          .where('meetingId', '=', meetingId)
-          .execute();
-        const personOf = new Map(oldClusters.map((c) => [c.id, c.participantId]));
-        const carried = carryNames(
-          live
-            .filter((s) => s.lane === 'them')
-            .map((s) => ({ ...s, person: personOf.get(s.speakerClusterId ?? '') ?? undefined })),
-          fresh.filter((s) => s.lane === 'them'),
-        );
         await tx
           .deleteFrom('speakerClusters')
           .where('meetingId', '=', meetingId)
           .where('lane', 'in', lanes)
-          .where('providerLabel', 'not like', 'batch_%')
+          .where((eb) =>
+            eb.not(
+              eb.exists(
+                eb
+                  .selectFrom('transcriptSegments as s')
+                  .select('s.id')
+                  .whereRef('s.speakerClusterId', '=', 'speakerClusters.id'),
+              ),
+            ),
+          )
           .execute();
-        const count = await applySpeakerNames(tx, meetingId, carried);
+        const count = lanes.includes('them') ? await applySpeakerNames(tx, meetingId, carried) : 0;
         await enqueue(
           tx,
           summarizeJob,

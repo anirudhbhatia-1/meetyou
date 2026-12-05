@@ -21,6 +21,15 @@ describe('participantRowsByExternalId', () => {
       p_89abcdef: 'r3',
     });
   });
+
+  it('leaves a name-derived ID unresolved when two stable IDs share its name', () => {
+    const rows = participantRowsByExternalId([
+      { id: 'r1', displayName: 'Neha', isSelf: false, externalId: 'meet-1' },
+      { id: 'r2', displayName: 'Neha', isSelf: false, externalId: 'meet-2' },
+      { id: 'r3', displayName: 'Neha', isSelf: false, externalId: 'p_0123abcd' },
+    ]);
+    expect(Object.fromEntries(rows)).toEqual({ 'meet-1': 'r1', 'meet-2': 'r2' });
+  });
 });
 
 /** FR-SPK-03 on PGlite with RLS: live lines of a three-person call. */
@@ -180,7 +189,7 @@ describe('applySpeakerNames', () => {
     await env.db.inWorkspace(workspaceId, (tx) => nameLiveClusters(tx, meetingId));
     expect(await names(meetingId, ids)).toEqual({
       gaurav: 'Gaurav Sankhla',
-      gaurav2: 'Gaurav Sankhla',
+      gaurav2: null,
       reply: null,
     });
   });
@@ -225,7 +234,7 @@ describe('applySpeakerNames', () => {
     });
   });
 
-  it('still names everything after the other person in a two-person call', async () => {
+  it('does not use a partially observed roster to name remote lines', async () => {
     const { meetingId, ids } = await meeting(
       [
         { key: 'a', label: 'spk_1', startMs: 0, endMs: 3_000 },
@@ -235,7 +244,7 @@ describe('applySpeakerNames', () => {
       [],
     );
     await env.db.inWorkspace(workspaceId, (tx) => nameLiveClusters(tx, meetingId));
-    expect(await names(meetingId, ids)).toEqual({ a: 'Neha Kapoor', b: 'Neha Kapoor' });
+    expect(await names(meetingId, ids)).toEqual({ a: null, b: null });
   });
 
   it('splits a line where the speaker changed, keeping its citation and question', async () => {
@@ -307,8 +316,17 @@ describe('applySpeakerNames', () => {
         .execute();
     });
 
-    const named = await env.db.inWorkspace(workspaceId, (tx) => nameLiveClusters(tx, meetingId));
+    const named = await env.db.inWorkspace(workspaceId, async (tx) => {
+      const person = await tx
+        .selectFrom('participants')
+        .select('id')
+        .where('meetingId', '=', meetingId)
+        .where('externalId', '=', 'meet-gaurav')
+        .executeTakeFirstOrThrow();
+      return applySpeakerNames(tx, meetingId, new Map([[old, person.id]]));
+    });
     expect(named).toBe(2);
+    expect(await env.db.inWorkspace(workspaceId, (tx) => nameLiveClusters(tx, meetingId))).toBe(0);
     const after = await env.db.inWorkspace(workspaceId, async (tx) => ({
       lines: await tx
         .selectFrom('transcriptSegments as s')
@@ -346,6 +364,64 @@ describe('applySpeakerNames', () => {
     expect(after.citations).toHaveLength(1);
     expect(partIds).toContain(after.citations[0]?.segmentId);
     expect(after.question.segmentIds).toEqual(partIds);
+  });
+
+  it('does not split when the display text and the timed words disagree on word count', async () => {
+    const words = 'w1 w2 w3 w4 w5 w6 w7 w8 w9 w10'.split(' ').map((text, i) => ({
+      text,
+      startMs: 10_000 + i * 400,
+      endMs: 10_000 + i * 400 + 350,
+    }));
+    const { meetingId, ids } = await meeting(
+      [{ key: 'both', label: 'spk_1', startMs: 10_000, endMs: 13_950, words }],
+      people,
+      [
+        { externalId: 'meet-gaurav', atMs: 10_100 },
+        { externalId: 'meet-gaurav', atMs: 11_600 },
+        { externalId: 'meet-lakshya', atMs: 12_500 },
+        { externalId: 'meet-lakshya', atMs: 13_500 },
+      ],
+    );
+    // A display policy merged two words: nobody knows which display word the cut falls after.
+    await env.db.inWorkspace(workspaceId, (tx) =>
+      tx
+        .updateTable('transcriptSegments')
+        .set({ text: 'w1 w2 w3 w4 w5 w6 w7 w8 w9w10' })
+        .where('id', '=', ids.get('both') ?? '')
+        .execute(),
+    );
+    expect(await env.db.inWorkspace(workspaceId, (tx) => nameLiveClusters(tx, meetingId))).toBe(0);
+    expect(await names(meetingId, ids)).toEqual({ both: null });
+  });
+
+  it('uses fresh batch voices to name existing rows without storing their provider labels', async () => {
+    const { meetingId, ids } = await meeting(
+      [
+        { key: 'first', label: 'live_a', startMs: 200, endMs: 3_800 },
+        { key: 'second', label: 'live_b', startMs: 6_200, endMs: 9_800 },
+        { key: 'unknown', label: 'live_c', startMs: 30_000, endMs: 30_400 },
+      ],
+      people,
+      [...talking('meet-lakshya', 0, 4_000), ...talking('meet-lakshya', 6_000, 10_000)],
+    );
+    await env.db.inWorkspace(workspaceId, (tx) => nameLiveClusters(tx, meetingId));
+    expect((await names(meetingId, ids)).unknown).toBeNull();
+    await env.db.inWorkspace(workspaceId, async (tx) => {
+      const voices = new Map([...ids.values()].map((id) => [id, 'batch_spk_1']));
+      expect(await applySpeakerNames(tx, meetingId, new Map(), voices)).toBe(1);
+      const clusters = await tx
+        .selectFrom('speakerClusters')
+        .select('providerLabel')
+        .where('meetingId', '=', meetingId)
+        .orderBy('providerLabel')
+        .execute();
+      expect(clusters.map((c) => c.providerLabel)).toEqual(['live_a', 'live_b', 'live_c']);
+    });
+    expect(await names(meetingId, ids)).toEqual({
+      first: 'Lakshya',
+      second: 'Lakshya',
+      unknown: 'Lakshya',
+    });
   });
 
   it('names a short unmarked interjection in the batch pass after its learned voice', async () => {

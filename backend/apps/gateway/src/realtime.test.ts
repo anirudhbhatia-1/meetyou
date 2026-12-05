@@ -5,7 +5,12 @@ import { generateSigningJwk, loadKeyRing, TokenService } from '@meetyou/auth';
 import { encodeAudioFrame, newUlid, ServerMessage, type Lane } from '@meetyou/contracts';
 import { createMeetingForSession, meetParticipantNames } from '@meetyou/db';
 import { createTestDb } from '@meetyou/db/testing';
-import { DEEPGRAM_CAPABILITIES, type SttProvider, type SttResult } from '@meetyou/providers';
+import {
+  DEEPGRAM_CAPABILITIES,
+  type SttLanguageMode,
+  type SttProvider,
+  type SttResult,
+} from '@meetyou/providers';
 import { sql } from 'kysely';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import WebSocket from 'ws';
@@ -95,18 +100,22 @@ function scriptedStt(): SttProvider {
     name: 'scripted',
     capabilities: DEEPGRAM_CAPABILITIES,
     usdPerMinute: 0.01,
-    open(_input, handlers) {
+    open(_input, handlers, options) {
       let frames = 0;
       return Promise.resolve({
         send: () => {
           frames += 1;
           if (frames % 10 === 0) {
+            const text = `line ${frames / 10}`;
+            const startMs = (frames - 10) * 100;
+            const endMs = frames * 100 - 50;
             handlers.onResult({
               final: true,
-              text: `line ${frames / 10}`,
-              startMs: (frames - 10) * 100,
-              endMs: frames * 100 - 50,
+              text,
+              startMs,
+              endMs,
               language: 'en',
+              ...(options?.diarize ? { words: [{ text, startMs, endMs, speaker: 0 }] } : {}),
             } satisfies SttResult);
           }
         },
@@ -424,6 +433,165 @@ describe('gateway failover keeps live names in the keyterms', () => {
       await env.close();
     }
   }, 15_000);
+});
+
+describe('gateway language during reconnect and takeover', () => {
+  it.each([
+    { state: 'intact', expected: 'english' },
+    { state: 'legacy', expected: 'auto' },
+    { state: 'missing', expected: 'hinglish' },
+  ])(
+    'opens both lanes with $expected after takeover of a $state record',
+    async ({ state, expected }) => {
+      const env = await createTestDb();
+      const prefix = `test:${newUlid()}:`;
+      const redisUrl = process.env.REDIS_URL;
+      const makeRegistry = (keyPrefix: string) =>
+        redisUrl === undefined
+          ? new MemorySessionRegistry()
+          : new RedisSessionRegistry(redisUrl, keyPrefix);
+      const registryA = makeRegistry(prefix);
+      // A fresh namespace models disappearance of the registry record while durable state remains.
+      const registryB = state === 'missing' ? makeRegistry(`${prefix}empty:`) : registryA;
+      try {
+        if (registryA instanceof RedisSessionRegistry) await registryA.ready();
+        if (registryB !== registryA && registryB instanceof RedisSessionRegistry) {
+          await registryB.ready();
+        }
+        const workspaceId = `ws_${newUlid()}`;
+        await env.db.signInGoogleUser(
+          { googleSub: 'language-test', email: 'language@example.com', displayName: 'Test' },
+          {
+            userId: `usr_${newUlid()}`,
+            workspaceId,
+            membershipId: `mem_${newUlid()}`,
+            settingsId: `set_${newUlid()}`,
+          },
+        );
+        const sessionId = `ses_${newUlid()}`;
+        const meetingId = `mtg_${newUlid()}`;
+        const setLanguage = (language: SttLanguageMode) =>
+          env.db.inWorkspace(workspaceId, (tx) =>
+            tx.updateTable('userSettings').set({ transcriptLanguageMode: language }).execute(),
+          );
+        await env.db.inWorkspace(workspaceId, (tx) =>
+          createMeetingForSession(tx, {
+            id: meetingId,
+            workspaceId,
+            sessionId,
+            externalMeetingCode: 'abc-defg-hij',
+            startedAt: new Date(),
+          }),
+        );
+        await setLanguage('english');
+        const streamTokens = new TokenService(await loadKeyRing([await generateSigningJwk('k1')]));
+        const opened: { diarize?: boolean; language?: SttLanguageMode }[] = [];
+        const stt = scriptedStt();
+        const shared = {
+          db: env.db,
+          streamTokens,
+          devEndpoints: false,
+          stt: {
+            ...stt,
+            open: ((input, handlers, options) => {
+              opened.push(options ?? {});
+              return stt.open(input, handlers, options);
+            }) satisfies SttProvider['open'],
+          },
+          store: new MemoryChunkStore(),
+          videoFinalize: 'off' as const,
+        };
+        const hostA = await listen(createGateway({ ...shared, registry: registryA }));
+        const hostB = await listen(createGateway({ ...shared, registry: registryB }));
+        const connect = async (host: string, upTo: number) => {
+          const { token } = await streamTokens.issueStreamToken({
+            sessionId,
+            workspaceId,
+            lanes: ['me', 'them'],
+          });
+          const client = new Client(host, token);
+          await client.opened;
+          client.hello(sessionId, { me: upTo, them: upTo });
+          await client.until((messages) => messages.some((m) => m.type === 'ready'));
+          return client;
+        };
+        const first = await connect(hostA, -1);
+        first.send('me', 0, 9);
+        first.send('them', 0, 9);
+        const remoteSegment = (m: ServerMessage) =>
+          m.type === 'transcript.segment' && m.segment.lane === 'them' ? m.segment : undefined;
+        await first.until((messages) => messages.some(remoteSegment));
+        expect(opened).toEqual([
+          expect.objectContaining({ diarize: false, language: 'english' }),
+          expect.objectContaining({ diarize: true, language: 'english' }),
+        ]);
+        const oldCluster = first.messages.map(remoteSegment).find(Boolean)?.speakerClusterId;
+        expect(oldCluster).toMatch(/^spk_1_[\da-f-]+$/);
+
+        await setLanguage('hinglish');
+        first.socket.close();
+        await first.closed;
+        const reconnect = await connect(hostA, -1);
+        reconnect.send('me', 0, 99);
+        reconnect.send('them', 0, 99);
+        await reconnect.until(() => reconnect.ack('me') === 99 && reconnect.ack('them') === 99);
+        expect(opened).toHaveLength(2);
+        const reconnectedSegments = reconnect.messages
+          .map(remoteSegment)
+          .filter((segment) => segment !== undefined);
+        expect(reconnectedSegments).toHaveLength(9);
+        expect(new Set(reconnectedSegments.map((s) => s.speakerClusterId))).toEqual(
+          new Set([oldCluster]),
+        );
+        await gateways.shift()?.close();
+        await reconnect.closed;
+        const persisted = await registryA.get(sessionId);
+        expect(persisted).toMatchObject({ language: 'english' });
+        if (state === 'legacy' && persisted !== null) {
+          const legacy = { ...persisted };
+          delete legacy.language;
+          await registryA.create(legacy);
+          expect(await registryB.get(sessionId)).not.toHaveProperty('language');
+        }
+        if (state === 'missing') expect(await registryB.get(sessionId)).toBeNull();
+
+        const takeover = await connect(hostB, 99);
+        takeover.send('me', 100, 119);
+        takeover.send('them', 100, 119);
+        await takeover.until((messages) => messages.filter(remoteSegment).length === 2);
+        expect(opened.slice(2)).toEqual([
+          expect.objectContaining({ diarize: false, language: expected }),
+          expect.objectContaining({ diarize: true, language: expected }),
+        ]);
+        const nextSegments = takeover.messages
+          .map(remoteSegment)
+          .filter((segment) => segment !== undefined);
+        const newCluster = nextSegments[0]?.speakerClusterId;
+        expect(nextSegments[0]?.startMs).toBe(10_000);
+        expect(newCluster).toMatch(/^spk_1_[\da-f-]+$/);
+        expect(newCluster).not.toBe(oldCluster);
+        expect(nextSegments[1]?.speakerClusterId).toBe(newCluster);
+        await vi.waitFor(async () => {
+          const clusters = await env.db.inWorkspace(workspaceId, (tx) =>
+            tx
+              .selectFrom('speakerClusters')
+              .select(['id', 'providerLabel'])
+              .where('meetingId', '=', meetingId)
+              .execute(),
+          );
+          expect(clusters.map((cluster) => cluster.providerLabel)).toEqual(
+            expect.arrayContaining([oldCluster, newCluster]),
+          );
+          expect(clusters).toHaveLength(2);
+        });
+      } finally {
+        await Promise.all(gateways.splice(0).map((g) => g.close()));
+        if (registryB !== registryA) await registryB.close();
+        await registryA.close();
+        await env.close();
+      }
+    },
+  );
 });
 
 describe('STT outage handling (S2-04, ARCHITECTURE §6.3)', () => {

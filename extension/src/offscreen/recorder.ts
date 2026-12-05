@@ -10,6 +10,7 @@ import type { Lane, LaneFlags, StreamLink, VideoStatus } from '../messages.ts';
 import { startCapture, type CaptureSession } from './capture.ts';
 import { IdbFrameStore } from './frame-store.ts';
 import { openMinutesDb } from './idb.ts';
+import { LiveSpeakerEvidence } from './live-speaker-evidence.ts';
 import { createLaneEncoder, type LaneEncoder } from './opus-encoder.ts';
 import { OPUS_FORMAT, PCM16_FORMAT, StreamClient } from './stream-client.ts';
 import {
@@ -37,7 +38,7 @@ export interface RecorderEvents {
   onVideo(video: VideoStatus): void;
   /** Video quality now in use; `auto` when the backlog switched it, not the user (§8.6). */
   onVideoQuality(quality: VideoQuality, auto: boolean): void;
-  onTranscript(message: ServerMessage): void;
+  onTranscript(message: ServerMessage, sessionId: string, speakerName?: string): void;
   /** A video fragment reached IndexedDB. */
   onVideoFragment(): void;
   onError(context: string, error: unknown): void;
@@ -233,6 +234,7 @@ export async function startRecorder(options: {
     for (const frame of early.splice(0)) enqueueFrame(frame.lane, frame.payload, frame.captureMs);
   }
 
+  const speakerEvidence = new LiveSpeakerEvidence();
   if (store !== null && streamUrl !== null && options.session !== null) {
     const source = options.session;
     client = new StreamClient({
@@ -243,10 +245,18 @@ export async function startRecorder(options: {
       store,
       openSocket: (url, protocols) => new WebSocket(url, protocols),
       onLink(next) {
+        if (next === 'reconnecting' && link !== next) speakerEvidence.clearMarks();
         link = next;
         reportLink();
       },
-      onServerMessage: events.onTranscript,
+      onServerMessage(message) {
+        const segment = message.type === 'transcript.segment' ? message.segment : null;
+        const speakerName =
+          segment?.lane === 'them'
+            ? speakerEvidence.nameFor(segment.startMs, segment.endMs)
+            : undefined;
+        events.onTranscript(message, sessionId, speakerName);
+      },
       onError: events.onError,
     });
     client.start();
@@ -259,8 +269,6 @@ export async function startRecorder(options: {
   /** Video part timing for the gateway (finalize follows the session clock, ADR-0011 §3.4). */
   const emit = (event: CaptureEvent): void => client?.event(event);
   let quality: VideoQuality = options.videoQuality;
-  /** Names already sent, by Meet participant ID (per recording; never logged, AGENTS §7). */
-  const speakerNames = new Map<string, string>();
   /** Messages reach this document a little after Meet showed the change: date it back. */
   const sessionAt = (shownAt: number): number => {
     const delay = Math.min(Math.max(0, Date.now() - shownAt), MAX_SIGNAL_DELAY_MS);
@@ -268,8 +276,7 @@ export async function startRecorder(options: {
   };
   /** `participant.joined` the first time a participant is seen, or when their name changes. */
   const noteJoined = (participantId: string, displayName: string, at: number): void => {
-    if (speakerNames.get(participantId) === displayName) return;
-    speakerNames.set(participantId, displayName);
+    if (!speakerEvidence.observeName(participantId, displayName)) return;
     emit({ type: 'participant.joined', sessionId, participantId, displayName, at });
   };
   let switching: Promise<void> = Promise.resolve();
@@ -376,6 +383,7 @@ export async function startRecorder(options: {
     async pause() {
       if (paused) return;
       paused = true;
+      speakerEvidence.clearMarks();
       client?.control('pause', capture.nowMs());
       await switching;
       await stopPart('paused');
@@ -385,6 +393,7 @@ export async function startRecorder(options: {
       if (paused) return;
       const at = sessionAt(shownAt);
       if (displayName !== undefined) noteJoined(participantId, displayName, at);
+      speakerEvidence.observeSpeaker(participantId, at);
       emit({ type: 'speaker.active', sessionId, participantId, at });
     },
     noteParticipants(participants, shownAt) {

@@ -2,13 +2,7 @@ import { newUlid, Word, type Segment } from '@meetyou/contracts';
 import type { WorkspaceTx } from '@meetyou/db';
 import { z } from 'zod';
 
-import {
-  attributeLines,
-  lineEvidence,
-  soleOtherParticipant,
-  speakerTurns,
-  splitAtSpeakerChanges,
-} from './align.ts';
+import { attributeLines, lineEvidence, speakerTurns, splitAtSpeakerChanges } from './align.ts';
 
 /** The capture adapter reserves this format for its synthetic name-derived participant IDs. */
 const NAME_DERIVED_ID = /^p_[0-9a-f]{8}$/;
@@ -18,6 +12,8 @@ const nameKey = (name: string) => name.normalize('NFKC').replace(/\s+/g, ' ').tr
 /**
  * Meet participant ID → participant row. A name-derived ID points to the row with Meet's stable ID
  * when exactly one other person has that name, so one person's signals are never split in two.
+ * When several stable IDs share the name, the alias could be any of them, so it gets no row and
+ * its signals name nobody.
  */
 export function participantRowsByExternalId(
   participants: readonly {
@@ -29,7 +25,7 @@ export function participantRowsByExternalId(
 ): Map<string, string> {
   const rows = new Map<string, string>();
   const others = participants.filter((p) => !p.isSelf && p.externalId !== null);
-  for (const p of participants) {
+  for (const p of others) {
     if (p.externalId === null) continue;
     let row = p.id;
     if (NAME_DERIVED_ID.test(p.externalId)) {
@@ -39,27 +35,16 @@ export function participantRowsByExternalId(
           !NAME_DERIVED_ID.test(o.externalId ?? '') &&
           nameKey(o.displayName) === nameKey(p.displayName),
       );
-      if (stable.length === 1 && stable[0] !== undefined) row = stable[0].id;
+      if (stable.length > 1) continue;
+      if (stable[0] !== undefined) row = stable[0].id;
     }
     rows.set(p.externalId, row);
   }
   return rows;
 }
 
-/**
- * FR-SPK-03: names this meeting's `them` lines from Meet's active-speaker signal, and in a
- * two-person call names every cluster after the other person. A cluster is named only when every
- * one of its lines was attributed to that person; otherwise each attributed line moves to a cluster
- * of its own person (`<voice>~<participant row>`) and the rest stay unnamed ("Speaker"), never the
- * wrong person. Clusters that already have a name (the user's, FR-SPK-05, or an earlier pass) keep
- * it. `carried` gives lines a person from before (the batch pass maps live names onto its lines).
- * Returns how many lines were named.
- */
-export async function applySpeakerNames(
-  tx: WorkspaceTx,
-  meetingId: string,
-  carried: ReadonlyMap<string, string> = new Map(),
-): Promise<number> {
+/** Load the meeting-local roster and signals in the same participant ID namespace. */
+export async function loadSpeakerEvidence(tx: WorkspaceTx, meetingId: string) {
   const participants = await tx
     .selectFrom('participants')
     .select(['id', 'externalId', 'displayName', 'isSelf'])
@@ -80,6 +65,21 @@ export async function applySpeakerNames(
     atMs: s.atMs,
   }));
 
+  return { participants, signals };
+}
+
+/**
+ * FR-SPK-03: names remote lines using timed speaker evidence and conservative batch inference.
+ * Assignments already stored on clusters are preserved. Fresh batch voices can inform attribution
+ * on existing rows; the stored provider labels still determine cluster identity.
+ */
+export async function applySpeakerNames(
+  tx: WorkspaceTx,
+  meetingId: string,
+  carried: ReadonlyMap<string, string> = new Map(),
+  freshBatchVoices: ReadonlyMap<string, string> = new Map(),
+): Promise<number> {
+  const { participants, signals } = await loadSpeakerEvidence(tx, meetingId);
   const lines = (
     await tx
       .selectFrom('transcriptSegments as s')
@@ -111,47 +111,31 @@ export async function applySpeakerNames(
   }));
   let named = 0;
   if (lines.length === 0) return named;
-  const other = soleOtherParticipant(participants, rawSignals);
-  if (other !== undefined) {
-    // A two-person call: every `them` cluster still unnamed is the other person, even when Meet's
-    // talking marks were missing or too sparse (diarization often splits one voice in two).
-    await tx
-      .updateTable('speakerClusters')
-      .set({ participantId: other })
-      .where('meetingId', '=', meetingId)
-      .where('lane', '=', 'them')
-      .where('participantId', 'is', null)
-      .execute();
-    for (const l of lines) {
-      if (l.clusterId !== null && l.participantId === null) {
-        l.participantId = other;
-        named += 1;
-      }
-    }
-  }
   // A line in which Meet's mark moved from one person to another is cut where it moved.
   const turns = speakerTurns(signals);
   const splitPerson = new Map<string, string>();
+  const isRow = new Set(participants.filter((p) => !p.isSelf).map((p) => p.id));
   for (const line of [...lines]) {
-    if (line.participantId !== null || carried.has(line.id)) continue;
+    if (line.participantId !== null) continue;
     if (lineEvidence(line, turns) !== 'mixed') continue;
     const parts = splitLine(line, turns);
-    if (parts === undefined) continue;
+    if (parts === undefined || parts.some((p) => !isRow.has(p.person))) continue;
     await replaceLine(tx, line, parts);
     lines.splice(lines.indexOf(line), 1, ...parts.map((p) => p.line));
     for (const p of parts) splitPerson.set(p.line.id, p.person);
   }
 
-  const isRow = new Set(participants.map((p) => p.id));
   const people = attributeLines(
     lines.map((l) => {
-      const known = l.participantId ?? carried.get(l.id) ?? splitPerson.get(l.id);
+      const known = l.participantId ?? splitPerson.get(l.id);
+      const previous = carried.get(l.id);
       return {
         id: l.id,
-        voice: l.voice,
+        voice: splitPerson.has(l.id) ? undefined : (freshBatchVoices.get(l.id) ?? l.voice),
         startMs: l.startMs,
         endMs: l.endMs,
-        ...(known !== undefined && known !== null ? { known } : {}),
+        ...(known === undefined ? {} : { known }),
+        ...(previous !== undefined && isRow.has(previous) ? { carried: previous } : {}),
       };
     }),
     signals,
@@ -274,6 +258,8 @@ function splitLine(
   const text = tokens(line.text);
   const rawText = tokens(line.rawText);
   if (text.length !== words.length || rawText.length !== words.length) return undefined;
+  if (words.some((word) => word.startMs < line.startMs || word.endMs > line.endMs))
+    return undefined;
   const parts = splitAtSpeakerChanges(words, turns);
   if (parts === undefined) return undefined;
   return parts.map((part) => ({

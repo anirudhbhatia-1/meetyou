@@ -59,7 +59,7 @@ function notifySidePanel(message: SidePanelMessage): void {
   chrome.runtime.sendMessage(message).catch(() => undefined);
 }
 
-function forwardTranscript(message: ServerMessage): void {
+function forwardTranscript(message: ServerMessage, sessionId: string, speakerName?: string): void {
   if (message.type === 'health') {
     // Persisted by the service worker, so a panel opened later still shows "transcript delayed".
     notifyBackground({ target: 'background', type: 'capture.stt', stt: message.stt });
@@ -69,6 +69,7 @@ function forwardTranscript(message: ServerMessage): void {
     notifySidePanel({
       target: 'sidepanel',
       type: 'transcript',
+      sessionId,
       final: false,
       lane: message.lane,
       text: message.text,
@@ -80,11 +81,13 @@ function forwardTranscript(message: ServerMessage): void {
     notifySidePanel({
       target: 'sidepanel',
       type: 'transcript',
+      sessionId,
       final: true,
       lane: message.segment.lane,
       text: message.segment.text,
       startMs: message.segment.startMs,
       speaker: message.segment.speakerClusterId ?? null,
+      ...(speakerName === undefined ? {} : { speakerName }),
       language: message.segment.language,
     });
   }

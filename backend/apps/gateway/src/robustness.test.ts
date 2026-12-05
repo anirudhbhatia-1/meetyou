@@ -2,7 +2,7 @@ import { connect } from 'node:net';
 import type { AddressInfo } from 'node:net';
 
 import { encodeAudioFrame, ServerMessage, type Lane } from '@meetyou/contracts';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import WebSocket from 'ws';
 
 import { MemoryChunkStore, type AudioChunk } from './chunk-store.ts';
@@ -131,26 +131,56 @@ describe('gateway robustness (code review 2026-11-05)', () => {
     ).rejects.toThrow('403');
   });
 
-  it('backs off before reopening a provider stream that closed unexpectedly', async () => {
-    let opens = 0;
+  it('backs off and gives a reopened provider stream a fresh speaker cluster', async () => {
+    const streams: SttStreamHandlers[] = [];
+    const result = {
+      final: true,
+      text: 'hello',
+      startMs: 0,
+      endMs: 80,
+      words: [{ text: 'hello', startMs: 0, endMs: 80, speaker: 0 }],
+    };
     const stt: SttProvider = {
       name: 'closing',
       capabilities: DEEPGRAM_CAPABILITIES,
       usdPerMinute: 0,
       open(_input: SttInput, handlers: SttStreamHandlers) {
-        opens += 1;
-        setTimeout(() => handlers.onClosed('provider_closed'), 5);
-        return Promise.resolve({ send: () => undefined, close: () => Promise.resolve() });
+        streams.push(handlers);
+        return Promise.resolve({
+          send: () => handlers.onResult(result),
+          close: () => Promise.resolve(),
+        });
       },
     };
     const { base } = await start(new MemoryChunkStore(), stt);
     const client = await connectSession(base);
     await until(() => client.messages.some((m) => m.type === 'ready'));
     client.sendFrames('them', 0, 0);
-    await new Promise((r) => setTimeout(r, 30));
+    const segments = () =>
+      client.messages.flatMap((m) => (m.type === 'transcript.segment' ? [m.segment] : []));
+    await until(() => segments().length === 1);
+    streams[0]?.onClosed('provider_closed');
     client.sendFrames('them', 1, 40);
     await new Promise((r) => setTimeout(r, 30));
-    expect(opens).toBe(1);
+    expect(streams).toHaveLength(1);
+
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      vi.setSystemTime(Date.now() + 6_000);
+      client.sendFrames('them', 41, 41);
+      await until(() => segments().length === 2);
+      expect(streams).toHaveLength(2);
+      expect(segments()[1]?.speakerClusterId).not.toBe(segments()[0]?.speakerClusterId);
+      expect(segments()[1]?.startMs).toBe(4_100);
+
+      // A late result must keep the clock and identity of the provider stream that emitted it.
+      streams[0]?.onResult(result);
+      await until(() => segments().length === 3);
+      expect(segments()[2]?.speakerClusterId).toBe(segments()[0]?.speakerClusterId);
+      expect(segments()[2]?.startMs).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
     client.socket.close();
   });
 

@@ -1,4 +1,4 @@
-import { randomInt } from 'node:crypto';
+import { randomInt, randomUUID } from 'node:crypto';
 
 import {
   ClientMessage,
@@ -698,13 +698,15 @@ export class StreamSession {
     if (!opening) return;
 
     const timeline = stt.timeline;
+    // A callback can outlive its stream. Capture the identity alongside that stream's clock.
+    const streamId = randomUUID();
     const openStartMs = Date.now();
     const sttFields = { sessionId: this.sessionId, lane, provider: provider.name };
     stt.opening = provider
       .open(
         packets === null ? 'pcm16' : 'ogg_opus',
         {
-          onResult: (result) => this.#onSttResult(lane, timeline, result),
+          onResult: (result) => this.#onSttResult(lane, timeline, streamId, result),
           onKeytermsRejected: (code) => {
             log('stt.keyterms_rejected', { sessionId: this.sessionId, lane, code });
           },
@@ -753,7 +755,7 @@ export class StreamSession {
       });
   }
 
-  #onSttResult(lane: Lane, timeline: StreamTimeline, result: SttResult): void {
+  #onSttResult(lane: Lane, timeline: StreamTimeline, streamId: string, result: SttResult): void {
     const socket = this.#socket;
     if (!result.final) {
       if (socket !== null) {
@@ -765,7 +767,12 @@ export class StreamSession {
     }
     const sentAt = timeline.sentAt(result.endMs);
     if (sentAt !== undefined) this.#sttFinalLatency.add(Date.now() - sentAt);
-    const { segments, echoFlags, invalid } = this.#assembler.finalSegments(lane, timeline, result);
+    const { segments, echoFlags, invalid } = this.#assembler.finalSegments(
+      lane,
+      timeline,
+      streamId,
+      result,
+    );
     for (const echo of echoFlags) this.#meter.segment(lane, echo);
     if (invalid > 0) log('segment.invalid', { sessionId: this.sessionId, lane, count: invalid });
     if (segments.length === 0) return;

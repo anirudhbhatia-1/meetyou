@@ -6,7 +6,7 @@ pointer to where the full detail lives — the linked document stays the source 
 
 | Field | Value |
 |---|---|
-| Last updated | 2026-12-04 (Anirudh, Claude Code, Deepgram language pinned to English/Hindi) |
+| Last updated | 2026-12-05 (Anirudh, Claude Code continuing Codex, transcription plan B1–B5 and A1–A2 implemented) |
 | Updated by | Anirudh (Claude Code) |
 | Repository | [anirudhbhatia-1/meetyou](https://github.com/anirudhbhatia-1/meetyou) — branches `main`, `anirudh`, `Gauravbro` |
 | Current stage | **Stage 4** complete in code; 2026-11-09 audit fixes landed; Stage-5 hardening planned (AUDIT §4); real Chrome/Meet checks pending (§7) |
@@ -208,6 +208,53 @@ Gaurav's S3-07..S3-11 — Gaurav should not start them).** **Stage 4 is complete
 ## 9. Session log
 
 Newest first. One entry per working session (either person).
+
+### 2026-12-05 — Anirudh (Claude Code, continuing Codex) — Conservative speaker names and language regression tests
+
+Codex implemented the [transcription plan](docs/TRANSCRIPTION_FIX_PLAN.md) with three helpers (gateway,
+side panel, batch) and stopped on its usage limit before verifying. Claude Code reviewed the work,
+finished the open item and ran the checks. Uncommitted on `anirudh`; nothing pushed or deployed.
+
+- **B1 roster:** roster-only naming is gone (`soleOtherParticipant`, panel `soleRemoteName` /
+  `useLiveRemoteName`). The panel names a final `them` line only from the recorder's own speaking marks
+  inside it (`extension/src/offscreen/live-speaker-evidence.ts`); duplicate display names stay generic.
+  A name-derived ID matching two stable IDs with the same name now has no row (finished here, with a test).
+- **B2 attribution:** `lineEvidence` returns person / `mixed` / `sparse` / `none`; a name needs one
+  person covering ≥80% of the line (union coverage); live continuation by repeated number is gone;
+  `carryNames` uses the same 80% rule and abstains on conflict; inferred or carried names never train a
+  batch voice.
+- **B3 reconnect:** each provider stream gets a UUID; live cluster labels are `spk_N_<uuid>` and batch
+  ones `batch_<ulid>_spk_N`, so a reused number never joins two streams. The panel still shows "Speaker N".
+- **B4/B5 batch and renames:** same-text passes now use batch diarization on the kept rows (IDs and
+  references unchanged); the rename route takes the meeting lock. **B4 completed (Claude Code):** a live
+  name that today's Meet marks support on its own line counts as automatic and is derived again for the
+  new lines. Only other names (possible manual edits; rows have no provenance) must carry to the new lines
+  and back with no contradicting mark, or the `them` lane keeps its live rows. Before this, any automatic
+  name written at session end could keep the whole remote lane live once batch lines merged live lines.
+- **A1/A2:** realtime tests cover the language after takeover (intact, legacy, missing record) on memory
+  and Redis; the batch test reads the preference at execution and again on retry. The mapping is unchanged.
+
+Plan audit afterwards: every local item has code and tests. Added two missing tests: a repeated
+`meeting.retranscribe` keeps an earlier split and a later rename (no second split, IDs, citations and
+the saved question unchanged), and a line whose display text and timed words disagree on word count is
+not split. Two more for B4: a named lane (names written at session end, as in production) is replaced
+when the marks explain its names, and a manual name that the new lines repeat exactly carries over.
+`pnpm check` passed (892 tests, gateway with a disposable local Redis).
+
+Still open, outside local code: A3 paid Deepgram fixture trial and the A4 Auto decision; B6 consented
+three-person staging Meet; a true two-transaction rename/batch race test (PGlite runs one session; the
+rename route takes the same `FOR UPDATE` meeting lock as `lockMeeting`, so it needs a real Postgres);
+the decision on a meeting-start language snapshot and rename provenance (schema, needs approval);
+Gaurav's review of the Meet/API parts. Removed the stray untracked `Set-4-Corrected.pdf` (to the Trash).
+
+### 2026-12-05 — Anirudh (Codex) — Transcription reliability implementation plan
+
+Added the [language and remote-speaker plan](docs/TRANSCRIPTION_FIX_PLAN.md) against `8c1c8d3`.
+It records the December 4 staging rollout, three synthetic reproductions of wrong-name fallbacks,
+and the proposed worker, gateway and extension changes. Auto accuracy still needs a paired fixture
+trial. The plan assigns the shared batch task to one owner and covers manual renames, retries,
+citations, saved questions and rollback. Implementation and metered or real-Meet testing await
+Anirudh's approval.
 
 ### 2026-12-04 — Anirudh (Claude Code) — Transcripts in Spanish or Japanese: Deepgram language pinned
 

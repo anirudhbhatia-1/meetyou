@@ -6,6 +6,7 @@ export interface TranscriptLine {
   lane: Lane;
   /** Diarized cluster of a `them` line (e.g. "spk_2"), null when unknown. */
   speaker: string | null;
+  speakerName?: string;
   startMs: number;
   text: string;
   /** Provider language; an interim line borrows its lane's last final one (§21 `lang`). */
@@ -32,6 +33,7 @@ export function applyTranscript(
     text: string;
     startMs: number;
     speaker: string | null;
+    speakerName?: string;
     language?: string | null;
   },
 ): TranscriptView {
@@ -40,6 +42,7 @@ export function applyTranscript(
     key: view.nextKey,
     lane: update.lane,
     speaker: update.speaker,
+    ...(update.speakerName === undefined ? {} : { speakerName: update.speakerName }),
     startMs: update.startMs,
     text: update.text,
     language: update.language ?? lastFinal?.language ?? null,

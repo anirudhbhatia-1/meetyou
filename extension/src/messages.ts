@@ -147,12 +147,14 @@ export type SidePanelMessage =
   | {
       target: 'sidepanel';
       type: 'transcript';
+      sessionId: string;
       final: boolean;
       lane: Lane;
       text: string;
       startMs: number;
       /** Diarized cluster of a `them` segment (e.g. "spk_2"), null when unknown. */
       speaker: string | null;
+      speakerName?: string;
       /** The provider's language for a final segment; null for interim text. */
       language: string | null;
     }
@@ -392,6 +394,8 @@ export function parseSidePanelMessage(message: unknown): SidePanelMessage | null
   }
   if (
     message.type === 'transcript' &&
+    typeof message.sessionId === 'string' &&
+    message.sessionId.length > 0 &&
     typeof message.final === 'boolean' &&
     typeof message.lane === 'string' &&
     LANES.has(message.lane) &&
@@ -403,11 +407,19 @@ export function parseSidePanelMessage(message: unknown): SidePanelMessage | null
     return {
       target: 'sidepanel',
       type: 'transcript',
+      sessionId: message.sessionId,
       final: message.final,
       lane: message.lane as Lane,
       text: message.text,
       startMs: message.startMs,
       speaker: message.speaker,
+      ...(message.final &&
+      message.lane === 'them' &&
+      typeof message.speakerName === 'string' &&
+      message.speakerName.trim().length > 0 &&
+      message.speakerName.length <= 200
+        ? { speakerName: message.speakerName.trim() }
+        : {}),
       language: message.language,
     };
   }

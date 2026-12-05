@@ -31,13 +31,20 @@ export const speakersRoutes: FastifyPluginAsync = async (fastify) => {
       if (!body.success)
         throw new BadRequestError('a participant or a name is required', 'invalid_speaker');
       const result = await inWorkspace(async (tx) => {
+        // Take the same meeting lock as batch replacement before looking up its cluster.
+        const meeting = await tx
+          .selectFrom('meetings')
+          .select('id')
+          .where('id', '=', meetingId)
+          .where('deletedAt', 'is', null)
+          .forUpdate()
+          .executeTakeFirst();
+        if (meeting === undefined) return null;
         const cluster = await tx
-          .selectFrom('speakerClusters as c')
-          .innerJoin('meetings as m', 'm.id', 'c.meetingId')
-          .select(['c.id'])
-          .where('c.id', '=', clusterId)
-          .where('c.meetingId', '=', meetingId)
-          .where('m.deletedAt', 'is', null)
+          .selectFrom('speakerClusters')
+          .select('id')
+          .where('id', '=', clusterId)
+          .where('meetingId', '=', meetingId)
           .executeTakeFirst();
         if (cluster === undefined) return null;
         let participant: { id: string; displayName: string } | undefined;

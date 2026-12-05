@@ -16,7 +16,7 @@ function timeline(): StreamTimeline {
 describe('TranscriptAssembler (S2-05, ARCHITECTURE §8.1)', () => {
   it('maps times to the session clock, keeps raw text and shows text as provided by default', () => {
     const a = new TranscriptAssembler({ workspaceId: 'ws_1', meetingId: 'mtg_1', newId: ids });
-    const { segments, invalid } = a.finalSegments('them', timeline(), {
+    const { segments, invalid } = a.finalSegments('them', timeline(), 'stream-a', {
       final: true,
       text: 'कल तक भेज देना, nahin?',
       startMs: 200,
@@ -46,7 +46,7 @@ describe('TranscriptAssembler (S2-05, ARCHITECTURE §8.1)', () => {
       newId: ids,
     });
     expect(a.interimText('कल deployment')).toBe('kal deployment');
-    const { segments } = a.finalSegments('me', timeline(), {
+    const { segments } = a.finalSegments('me', timeline(), 'stream-a', {
       final: true,
       text: 'कल deployment करते हैं',
       startMs: 0,
@@ -57,7 +57,7 @@ describe('TranscriptAssembler (S2-05, ARCHITECTURE §8.1)', () => {
 
   it('gives each diarized speaker run its own segment and cluster label', () => {
     const a = new TranscriptAssembler({ workspaceId: 'ws_1', meetingId: 'mtg_1', newId: ids });
-    const { segments } = a.finalSegments('them', timeline(), {
+    const { segments } = a.finalSegments('them', timeline(), 'stream-a', {
       final: true,
       text: 'haan theek hai',
       startMs: 0,
@@ -69,8 +69,8 @@ describe('TranscriptAssembler (S2-05, ARCHITECTURE §8.1)', () => {
       ],
     });
     expect(segments.map((s) => [s.text, s.speakerClusterId])).toEqual([
-      ['haan', 'spk_1'],
-      ['theek hai', 'spk_2'],
+      ['haan', 'spk_1_stream-a'],
+      ['theek hai', 'spk_2_stream-a'],
     ]);
     expect(new Set(segments.map((s) => s.id)).size).toBe(2);
   });
@@ -83,8 +83,8 @@ describe('TranscriptAssembler (S2-05, ARCHITECTURE §8.1)', () => {
       startMs: 0,
       endMs: 1500,
     } as const;
-    a.finalSegments('them', timeline(), result);
-    const echo = a.finalSegments('me', timeline(), result);
+    a.finalSegments('them', timeline(), 'stream-a', result);
+    const echo = a.finalSegments('me', timeline(), 'stream-a', result);
     expect(echo.segments[0]?.flags).toEqual(['echo']);
     expect(echo.echoFlags[0]?.flag).toBe(true);
   });

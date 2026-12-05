@@ -4,7 +4,7 @@ import {
   attributeLines,
   carryNames,
   mapSegmentIds,
-  soleOtherParticipant,
+  lineEvidence,
   speakerTurns,
   splitAtSpeakerChanges,
   textSimilarity,
@@ -126,10 +126,10 @@ describe('attributeLines', () => {
     expect(names.get('after')).toBe('lakshya');
   });
 
-  it('names a line in which another speaker only clips the edge', () => {
+  it('abstains when a brief interruption clips the line', () => {
     // Lakshya's mark trails the end of Gaurav's line by a few hundred ms.
     const signals = [...talking('gaurav', 0, 6_000), { externalId: 'lakshya', atMs: 5_900 }];
-    expect(attributeLines([line('g', 100, 5_700)], signals).get('g')).toBe('gaurav');
+    expect(attributeLines([line('g', 100, 5_700)], signals).get('g')).toBeUndefined();
   });
 
   it('leaves overlapping speech unnamed', () => {
@@ -146,7 +146,7 @@ describe('attributeLines', () => {
     expect(Object.fromEntries(names)).toEqual({ l: 'lakshya' });
   });
 
-  it('carries a name over a long turn of the same voice, but not across a pause or a new voice', () => {
+  it('does not chain names through adjacent lines with the same live voice', () => {
     // One signal at the start (an older recording without the repeat), then the same voice
     // goes on in the next lines without a pause.
     const names = attributeLines(
@@ -159,7 +159,31 @@ describe('attributeLines', () => {
       ],
       [{ externalId: 'gaurav', atMs: 200 }],
     );
-    expect(Object.fromEntries(names)).toEqual({ start: 'gaurav', cont: 'gaurav', cont2: 'gaurav' });
+    expect(Object.fromEntries(names)).toEqual({ start: 'gaurav' });
+  });
+
+  it('does not pick a side between opposing anchors around an unmarked line', () => {
+    expect(
+      Object.fromEntries(
+        attributeLines(
+          [line('a', 0, 3_000), line('middle', 3_200, 8_000), line('b', 8_200, 11_000)],
+          [
+            { externalId: 'a', atMs: 100 },
+            { externalId: 'b', atMs: 8_200 },
+          ],
+        ),
+      ),
+    ).toEqual({ a: 'a', b: 'b' });
+  });
+
+  it('uses direct evidence before carry and keeps an existing assignment', () => {
+    const signals = [{ externalId: 'b', atMs: 200 }];
+    const lines = [
+      { ...line('new', 0, 3_000), carried: 'a' },
+      { ...line('existing', 0, 3_000), known: 'a' },
+      { ...line('sparse', 4_000, 7_000), carried: 'a' },
+    ];
+    expect(Object.fromEntries(attributeLines(lines, signals))).toEqual({ new: 'b', existing: 'a' });
   });
 
   it('does not carry a name into a line where someone else was marked', () => {
@@ -174,12 +198,35 @@ describe('attributeLines', () => {
     expect(Object.fromEntries(names)).toEqual({ g: 'gaurav' });
   });
 
-  it("uses a known person (the user's rename) as evidence and keeps it", () => {
+  it('preserves an existing assignment without spreading it', () => {
     const names = attributeLines(
       [{ ...line('renamed', 0, 3_000), known: 'neha' }, line('next', 3_100, 5_000)],
       [{ externalId: 'sameer', atMs: 20_000 }],
     );
-    expect(Object.fromEntries(names)).toEqual({ renamed: 'neha', next: 'neha' });
+    expect(Object.fromEntries(names)).toEqual({ renamed: 'neha' });
+  });
+});
+
+describe('lineEvidence', () => {
+  it('requires 80% union coverage and ignores duplicate marks in the coverage total', () => {
+    const line = { startMs: 0, endMs: 5_000 };
+    const turn = { externalId: 'a', startMs: 0, endMs: 3_999 };
+    expect(lineEvidence(line, [turn, turn])).toBe('sparse');
+    expect(lineEvidence(line, [{ ...turn, endMs: 4_000 }])).toEqual({
+      person: 'a',
+      coveredMs: 4_000,
+    });
+  });
+
+  it('vetoes a name for a brief interruption or competing overlap', () => {
+    const line = { startMs: 0, endMs: 10_000 };
+    const long = { externalId: 'a', startMs: 0, endMs: 9_900 };
+    expect(lineEvidence(line, [long, { externalId: 'b', startMs: 9_900, endMs: 10_000 }])).toBe(
+      'mixed',
+    );
+    expect(lineEvidence(line, [long, { externalId: 'b', startMs: 5_000, endMs: 5_100 }])).toBe(
+      'mixed',
+    );
   });
 });
 
@@ -208,16 +255,13 @@ describe('splitAtSpeakerChanges', () => {
     ]);
   });
 
-  it('gives unmarked words at the start and end to the nearest part', () => {
+  it('leaves the line intact when leading or trailing words lack support', () => {
     expect(
       splitAtSpeakerChanges(words(0, 10), [
         turn('gaurav', 500, 2_000),
         turn('lakshya', 2_000, 3_300),
       ]),
-    ).toEqual([
-      { from: 0, to: 5, person: 'gaurav' },
-      { from: 5, to: 10, person: 'lakshya' },
-    ]);
+    ).toBeUndefined();
   });
 
   it('three people in one line become three parts', () => {
@@ -293,7 +337,7 @@ describe('attributeLines with learned voices', () => {
     expect(names.get('haan')).toBe('lakshya');
   });
 
-  it('names each side of overlapping speech when its voice was marked among them', () => {
+  it('does not name overlapping speech from learned voices', () => {
     const overlap = [...talking('gaurav', 40_000, 46_000), ...talking('lakshya', 40_500, 46_000)];
     const names = attributeLines(
       [
@@ -304,8 +348,8 @@ describe('attributeLines with learned voices', () => {
       [...marked, ...overlap],
       batch,
     );
-    expect(names.get('gOver')).toBe('gaurav');
-    expect(names.get('lOver')).toBe('lakshya');
+    expect(names.has('gOver')).toBe(false);
+    expect(names.has('lOver')).toBe(false);
   });
 
   it('does not name a mixed line when its voice was not among the people marked', () => {
@@ -331,6 +375,19 @@ describe('attributeLines with learned voices', () => {
     ).toBe(false);
   });
 
+  it('learns no voice from carry or preserved names without direct corroboration', () => {
+    const names = attributeLines(
+      [
+        { ...line('carry', 'batch_spk_1', 0, 3_000), carried: 'a' },
+        { ...line('known', 'batch_spk_1', 4_000, 7_000), known: 'a' },
+        line('unmarked', 'batch_spk_1', 8_000, 10_000),
+      ],
+      [],
+      batch,
+    );
+    expect(Object.fromEntries(names)).toEqual({ carry: 'a', known: 'a' });
+  });
+
   it('keeps a clearly marked line with its own person even if its voice was learned as another', () => {
     const names = attributeLines(
       [...clear, line('rohan', 'batch_spk_1', 50_200, 53_000)],
@@ -342,6 +399,19 @@ describe('attributeLines with learned voices', () => {
 });
 
 describe('carryNames', () => {
+  it('requires 80% of the full target with no unknown or competing speech', () => {
+    const target = { id: 'new', startMs: 0, endMs: 9_500 };
+    const sparse = { startMs: 0, endMs: 800, person: 'a' };
+    expect(carryNames([sparse, sparse], [target]).size).toBe(0);
+    expect(carryNames([{ ...sparse, endMs: 7_599 }], [target]).size).toBe(0);
+    const covered = { ...sparse, endMs: 7_600 };
+    expect(carryNames([covered], [target]).get('new')).toBe('a');
+    expect(carryNames([covered, { startMs: 7_600, endMs: 7_700 }], [target]).size).toBe(0);
+    expect(
+      carryNames([covered, { startMs: 7_600, endMs: 7_700, person: 'b' }], [target]).size,
+    ).toBe(0);
+  });
+
   it('carries a live name to the batch line that repeats it, unless others were in it', () => {
     const carried = carryNames(
       [
@@ -382,52 +452,5 @@ describe('textSimilarity', () => {
       0.6,
     );
     expect(textSimilarity('Fix the refund bug', 'Send the deck')).toBeLessThan(0.2);
-  });
-});
-
-describe('soleOtherParticipant', () => {
-  const row = (
-    id: string,
-    displayName: string,
-    isSelf = false,
-    externalId: string | null = id,
-  ) => ({
-    id,
-    displayName,
-    isSelf,
-    externalId,
-  });
-
-  it('prefers the stable ID when the one other person also has a name-derived ID', () => {
-    expect(
-      soleOtherParticipant(
-        [
-          row('self', 'You', true, null),
-          row('b', 'neha  kapoor', false, 'p_1eddf829'),
-          row('a', 'Neha Kapoor'),
-        ],
-        [{ externalId: 'p_1eddf829', atMs: 0 }],
-      ),
-    ).toBe('a');
-  });
-
-  it('gives nothing for two stable IDs with the same name', () => {
-    expect(soleOtherParticipant([row('a', 'Neha'), row('b', 'Neha')], [])).toBeUndefined();
-  });
-
-  it('gives nothing when another speaker ID has no participant row', () => {
-    expect(
-      soleOtherParticipant([row('a', 'Neha')], [{ externalId: 'b', atMs: 0 }]),
-    ).toBeUndefined();
-  });
-
-  it('gives nothing for a call of three or more, or with nobody else seen', () => {
-    expect(soleOtherParticipant([row('a', 'Neha'), row('b', 'Rohan')], [])).toBeUndefined();
-    expect(soleOtherParticipant([row('self', 'You', true, null)], [])).toBeUndefined();
-    expect(soleOtherParticipant([], [])).toBeUndefined();
-  });
-
-  it('ignores user-added rows without a Meet ID', () => {
-    expect(soleOtherParticipant([row('a', 'Neha'), row('x', 'Rohan', false, null)], [])).toBe('a');
   });
 });
