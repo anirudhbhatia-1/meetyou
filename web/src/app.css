@@ -555,6 +555,12 @@ a.wordmark:focus-visible {
   left: 0;
   color: var(--control-line);
 }
+.decisions {
+  gap: 10px;
+}
+.decisions .ai-line:not(.unverified) {
+  color: var(--ink);
+}
 .decisions .ai-line::before {
   content: '✓';
   color: var(--olive);
@@ -1288,6 +1294,32 @@ a.wordmark:focus-visible {
   background: var(--olive);
   transition: width 250ms linear;
 }
+/* Explicit navigation leaves focus at the quoted text. Playback highlights never move it. */
+.citation-destination {
+  scroll-margin-block: 76px;
+}
+.citation-destination:focus-visible,
+.segment:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 2px;
+}
+.transcript-return {
+  position: sticky;
+  bottom: 16px;
+  justify-self: center;
+  z-index: 2;
+}
+@media (max-width: 640px) {
+  .transcript-return {
+    bottom: calc(76px + env(safe-area-inset-bottom));
+  }
+}
+@media (min-width: 1280px) {
+  .transcript:has(.player) .segment {
+    scroll-margin-block-start: min(450px, 55vh);
+  }
+}
+
 /* §12.5 transcript tools */
 .transcript-tools {
   display: flex;

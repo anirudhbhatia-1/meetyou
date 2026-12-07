@@ -23,6 +23,7 @@ export function VideoPlayer({
   meetingId,
   ref,
   startAt = null,
+  cueAt = null,
   onSessionTime,
   onPlayingChange,
   compact = false,
@@ -31,6 +32,8 @@ export function VideoPlayer({
   ref?: Ref<PlayerHandle>;
   /** Session time to open at ("Play from" on the Notes tab). */
   startAt?: number | null;
+  /** Initial position of a citation preview, without starting playback. */
+  cueAt?: number | null;
   onSessionTime?: (sessionMs: number | null) => void;
   onPlayingChange?: (playing: boolean) => void;
   /** Inside the citation card (DESIGN §12.6): no speed or download control. */
@@ -48,47 +51,40 @@ export function VideoPlayer({
   const [speed, setSpeed] = useState<(typeof SPEEDS)[number]>(1);
   const [downloading, setDownloading] = useState(false);
   const retried = useRef(false);
-  const pendingSeek = useRef<number | null>(null);
-
-  // The signed URL is fetched per meeting only: re-fetching on every "continue at" time reloaded
-  // the whole video (2026-11-09 audit). A new start time just seeks.
-  const startRef = useRef(startAt);
-  startRef.current = startAt;
+  // Keep requests on the session clock until both the signed URL and metadata are ready.
+  const pendingSeek = useRef<number | null>(startAt);
   const load = useCallback(() => {
-    api.getVideo(meetingId).then(
-      (p) => {
-        const at = startRef.current;
-        if (p !== null && at !== null && pendingSeek.current === null) {
-          pendingSeek.current = Math.max(0, (at - p.startMs) / 1000);
-        }
-        setPlayback(p);
-      },
-      () => setFailed(true),
-    );
+    api.getVideo(meetingId).then(setPlayback, () => setFailed(true));
   }, [api, meetingId]);
   useEffect(load, [load]);
-  useEffect(() => {
+
+  const applySeek = useCallback(() => {
     const el = video.current;
-    if (startAt === null || el === null || playback == null || el.readyState === 0) return;
-    el.currentTime = Math.max(0, (startAt - playback.startMs) / 1000);
+    if (pendingSeek.current === null || !el || !playback || el.readyState === 0) return;
+    el.currentTime = Math.max(0, (pendingSeek.current - playback.startMs) / 1000);
+    pendingSeek.current = null;
     claimPlayback(el, () => el.pause());
-    el.play().catch(() => undefined);
-    // Only a new start time seeks; playback identity is stable once loaded.
-  }, [startAt]);
+    void el.play().catch(() => undefined);
+  }, [playback]);
+
+  useEffect(() => {
+    if (startAt !== null) pendingSeek.current = startAt;
+    applySeek();
+  }, [startAt, applySeek]);
 
   useImperativeHandle(ref, () => ({
     playFrom(sessionMs) {
-      const el = video.current;
-      if (el === null || playback == null) return;
-      const seconds = Math.max(0, (sessionMs - playback.startMs) / 1000);
-      if (el.readyState === 0) pendingSeek.current = seconds;
-      else el.currentTime = seconds;
-      // Chrome may refuse to start with sound outside a click; the seek still happened.
-      claimPlayback(el, () => el.pause());
-      el.play().catch(() => undefined);
-      box.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+      pendingSeek.current = sessionMs;
+      applySeek();
+      box.current?.scrollIntoView({
+        block: 'nearest',
+        behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches
+          ? 'instant'
+          : 'smooth',
+      });
     },
     pause() {
+      pendingSeek.current = null;
       video.current?.pause();
     },
   }));
@@ -168,9 +164,9 @@ export function VideoPlayer({
           setDuration(e.currentTarget.duration);
           e.currentTarget.playbackRate = speed;
           if (pendingSeek.current !== null) {
-            e.currentTarget.currentTime = pendingSeek.current;
-            pendingSeek.current = null;
-            if (startAt !== null) e.currentTarget.play().catch(() => undefined);
+            applySeek();
+          } else if (cueAt !== null) {
+            e.currentTarget.currentTime = Math.max(0, (cueAt - playback.startMs) / 1000);
           }
         }}
         onTimeUpdate={(e) => {

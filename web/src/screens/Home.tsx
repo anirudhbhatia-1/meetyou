@@ -1,4 +1,14 @@
-import { Banner, Card, Checkbox, Icon, SkeletonRows, StatusPill, useToast } from '@meetyou/ui';
+import {
+  Banner,
+  Button,
+  Card,
+  Checkbox,
+  Icon,
+  SkeletonRows,
+  UnverifiedChip,
+  StatusPill,
+  useToast,
+} from '@meetyou/ui';
 import { useAnalytics } from '../lib/analytics.ts';
 import { useApi } from '../lib/api-context.ts';
 import {
@@ -205,6 +215,17 @@ export function Home({ onActionsChanged }: { onActionsChanged: () => void }) {
           </div>
           {todos.loading && todos.data === undefined ? (
             <SkeletonRows />
+          ) : todos.error && todos.data === undefined ? (
+            <Banner
+              tone="error"
+              action={
+                <Button size="sm" onClick={todos.reload}>
+                  Try again
+                </Button>
+              }
+            >
+              Couldn’t load your to-dos.
+            </Banner>
           ) : mine.length === 0 ? (
             <p className="empty">You&rsquo;re all caught up.</p>
           ) : (
@@ -212,11 +233,13 @@ export function Home({ onActionsChanged }: { onActionsChanged: () => void }) {
               {mine.map((row) => (
                 <li key={row.item.id}>
                   <Checkbox
+                    label={row.item.text}
                     checked={row.item.status === 'done'}
                     onChange={(c) => void toggle(row.item.id, c)}
                   />
                   <span>
                     <span className="todo-text">{row.item.text}</span>
+                    {row.item.flagged && !row.item.userEdited && <UnverifiedChip />}
                     <span className="meta small">
                       {formatDue(row.item)} · from {row.meetingTitle}
                     </span>

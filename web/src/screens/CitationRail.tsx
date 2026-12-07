@@ -1,22 +1,35 @@
 import type { Segment, SummaryItem } from '@meetyou/contracts';
-import { Button, Card, Checkbox, Icon, Menu, useToast } from '@meetyou/ui';
+import {
+  Button,
+  Card,
+  Checkbox,
+  CitationChip,
+  Icon,
+  Menu,
+  UnverifiedChip,
+  useToast,
+} from '@meetyou/ui';
 import { useRef, useState } from 'react';
 
 import type { Meeting, MeetingSummary, Participant } from '../api/types.ts';
 import { useAnalytics } from '../lib/analytics.ts';
 import { useApi } from '../lib/api-context.ts';
 import { useMeetingAudio } from '../lib/audio.ts';
+import { numberCitations } from '../lib/citations.ts';
 import { formatClock, formatDue, segmentLang } from '../lib/format.ts';
+import { recordingRetentionEnded } from '../lib/meeting-recording.ts';
 import { VideoPlayer, type PlayerHandle } from './VideoPlayer.tsx';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 /** DESIGN §12.6 footer: how long replay stays possible, or that it is gone. */
 function retentionFooter(meeting: Meeting, now: Date): { text: string | null; deleted: boolean } {
-  const hasVideo = meeting.video !== null && meeting.video.status !== 'failed';
+  const hasVideo = meeting.video?.status === 'ready';
   if (meeting.recordingExpiresAt === null) return { text: null, deleted: false };
   const left = Date.parse(meeting.recordingExpiresAt) - now.getTime();
-  if (left <= 0) return { text: 'Recording was deleted (your retention setting).', deleted: true };
+  if (recordingRetentionEnded(meeting, now))
+    return { text: 'Recording expired (your retention setting).', deleted: true };
+  if (left <= 0) return { text: null, deleted: false };
   const days = Math.max(1, Math.ceil(left / DAY_MS));
   const what = hasVideo ? 'Audio and video' : 'Audio';
   return {
@@ -31,6 +44,9 @@ export function CitationCard({
   item,
   number,
   segments,
+  loading,
+  loadError,
+  onReload,
   onShowInTranscript,
 }: {
   meeting: Meeting;
@@ -38,8 +54,64 @@ export function CitationCard({
   item: Pick<SummaryItem, 'segmentIds'> | null;
   number: number | null;
   segments: Segment[];
+  loading: boolean;
+  loadError: boolean;
+  onReload: () => void;
   /** Switches to the transcript; `continueAt` keeps playing there from that meeting time. */
-  onShowInTranscript: (continueAt: number | null) => void;
+  onShowInTranscript: (segment: Segment, continueAt: number | null) => void;
+}) {
+  if (item === null || number === null) {
+    return (
+      <Card className="cite-card">
+        <p className="meta">Choose a citation to see its source.</p>
+      </Card>
+    );
+  }
+  const cited = segments
+    .filter((s) => item.segmentIds.includes(s.id))
+    .sort((a, b) => a.startMs - b.startMs);
+  const first = cited[0];
+  if (first === undefined) {
+    return (
+      <Card highlight className="cite-card">
+        <p className="meta">
+          <span className="cite cite-on cite-static">{number}</span> Where this came from
+        </p>
+        <p>
+          {loading
+            ? 'Loading source…'
+            : loadError
+              ? 'Couldn’t load this source.'
+              : 'This source is unavailable.'}
+        </p>
+        {!loading && loadError && <Button onClick={onReload}>Try again</Button>}
+      </Card>
+    );
+  }
+  return (
+    <ResolvedCitation
+      key={cited.map((s) => s.id).join('|')}
+      meeting={meeting}
+      first={first}
+      cited={cited}
+      number={number}
+      onShowInTranscript={onShowInTranscript}
+    />
+  );
+}
+
+function ResolvedCitation({
+  meeting,
+  first,
+  cited,
+  number,
+  onShowInTranscript,
+}: {
+  meeting: Meeting;
+  first: Segment;
+  cited: Segment[];
+  number: number;
+  onShowInTranscript: (segment: Segment, continueAt: number | null) => void;
 }) {
   const api = useApi();
   const toast = useToast();
@@ -47,21 +119,12 @@ export function CitationCard({
   const audio = useMeetingAudio(api, meeting.id);
   const [videoNow, setVideoNow] = useState<number | null>(null);
   const [videoPlaying, setVideoPlaying] = useState(false);
-  if (item === null || number === null) {
-    return (
-      <Card className="cite-card">
-        <p className="meta">Click a number next to a note to see who said it.</p>
-      </Card>
-    );
-  }
-  const cited = segments.filter((s) => item.segmentIds.includes(s.id));
-  const first = cited[0];
-  const start = first?.startMs ?? 0;
-  const end = cited.at(-1)?.endMs ?? start;
-  const videoReady = meeting.video?.status === 'ready';
+  const start = first.startMs;
+  const end = Math.max(...cited.map((s) => s.endMs));
+  const footer = retentionFooter(meeting, new Date());
+  const videoReady = meeting.video?.status === 'ready' && !footer.deleted;
   const videoComing =
     meeting.video?.status === 'uploading' || meeting.video?.status === 'processing';
-  const footer = retentionFooter(meeting, new Date());
   const gone = footer.deleted || (!videoReady && audio.unavailable);
   const playing = videoReady ? videoPlaying : audio.playing;
   const at = videoReady ? videoNow : audio.sessionMs;
@@ -78,7 +141,6 @@ export function CitationCard({
       player.current?.playFrom(start);
       return;
     }
-    if (first === undefined) return;
     void audio.playFrom(first.lane, start).then((ok) => {
       if (!ok) toast({ message: 'The recording for this point isn’t available any more.' });
     });
@@ -97,6 +159,7 @@ export function CitationCard({
           ref={player}
           meetingId={meeting.id}
           compact
+          cueAt={start}
           onSessionTime={setVideoNow}
           onPlayingChange={setVideoPlaying}
         />
@@ -109,7 +172,7 @@ export function CitationCard({
       ))}
       <div className="cite-actions">
         <Button
-          disabled={gone || first === undefined}
+          disabled={gone}
           aria-describedby={footer.text !== null ? 'cite-footer' : undefined}
           onClick={toggle}
         >
@@ -121,7 +184,7 @@ export function CitationCard({
           onClick={() => {
             if (videoReady) player.current?.pause();
             else audio.pause();
-            onShowInTranscript(playing ? at : null);
+            onShowInTranscript(first, playing ? (at ?? start) : null);
           }}
         >
           Show in transcript
@@ -132,7 +195,7 @@ export function CitationCard({
           <span style={{ width: `${progress * 100}%` }} />
         </div>
       )}
-      {videoComing && <p className="meta small">Video is on its way.</p>}
+      {videoComing && !gone && <p className="meta small">Video is on its way.</p>}
       {(footer.text !== null || gone) && (
         <p className="meta small" id="cite-footer">
           {footer.text ?? 'The recording for this point isn’t available any more.'}
@@ -146,10 +209,14 @@ export function CitationCard({
 export function ActionItemsCard({
   summary,
   people,
+  selected,
+  onSelect,
   onChanged,
 }: {
   summary: MeetingSummary | null;
   people: Participant[];
+  selected: SummaryItem | null;
+  onSelect: (item: SummaryItem, trigger: HTMLButtonElement) => void;
   onChanged: () => void;
 }) {
   const api = useApi();
@@ -159,6 +226,7 @@ export function ActionItemsCard({
   const [dueFor, setDueFor] = useState<string | null>(null);
   const [rated, setRated] = useState<ReadonlySet<string>>(new Set());
   if (summary === null || summary.actionItems.length === 0) return null;
+  const numbers = numberCitations(summary);
   const owner = (id: string | null) => {
     const p = people.find((x) => x.id === id);
     return p === undefined ? 'Unassigned' : p.isSelf ? 'You' : p.displayName;
@@ -210,6 +278,7 @@ export function ActionItemsCard({
         {summary.actionItems.map((item) => (
           <li key={item.id} className="todo-row">
             <Checkbox
+              label={item.text}
               checked={item.status === 'done'}
               onChange={(checked) => {
                 void set(item, checked ? 'done' : 'open').then((saved) => {
@@ -220,8 +289,14 @@ export function ActionItemsCard({
               }}
             />
             <span className="todo-body">
-              <span className={`todo-text ${item.status === 'done' ? 'done' : ''}`}>
-                {item.text}
+              <span className="todo-text">
+                <span className={item.status === 'done' ? 'done' : undefined}>{item.text}</span>{' '}
+                <ActionItemCitation
+                  item={item}
+                  number={numbers.get(item.id)}
+                  selected={selected?.id === item.id}
+                  onSelect={onSelect}
+                />
               </span>
               <span className="meta small todo-meta">
                 <Menu
@@ -297,5 +372,28 @@ export function ActionItemsCard({
         ))}
       </ul>
     </Card>
+  );
+}
+
+function ActionItemCitation({
+  item,
+  number,
+  selected,
+  onSelect,
+}: {
+  item: SummaryItem;
+  number: number | undefined;
+  selected: boolean;
+  onSelect: (item: SummaryItem, trigger: HTMLButtonElement) => void;
+}) {
+  if (item.flagged && !item.userEdited) return <UnverifiedChip />;
+  if (number === undefined) return null;
+
+  return (
+    <CitationChip
+      n={number}
+      selected={selected}
+      onSelect={(e) => onSelect(item, e.currentTarget)}
+    />
   );
 }

@@ -54,7 +54,7 @@ export function Bullet({
   n: number | undefined;
   selected: boolean;
   segments: Segment[];
-  onSelect: () => void;
+  onSelect: (trigger: HTMLButtonElement) => void;
   onEdited: (item: SummaryItem) => void;
 }) {
   const api = useApi();
@@ -136,7 +136,11 @@ export function Bullet({
             onFocus={show}
             onBlur={hide}
           >
-            <CitationChip n={n} selected={selected} onSelect={onSelect} />
+            <CitationChip
+              n={n}
+              selected={selected}
+              onSelect={(event) => onSelect(event.currentTarget)}
+            />
             {peek && <CitePopover item={item} segments={segments} />}
           </span>
         )
@@ -163,29 +167,32 @@ export function NotesTab({
   summary,
   segments,
   loading,
+  loadError,
+  onReload,
   selected,
   onSelect,
   onEdited,
   onRetry,
-  status,
   meeting,
   people,
 }: {
-  /** Needed for the Minutes of meeting layout (details and owners). */
-  meeting: Meeting | null;
+  meeting: Meeting;
   people: Participant[];
   fading: boolean;
   onFeedback: ((useful: boolean, comment?: string) => Promise<void>) | null;
   summary: MeetingSummary | null;
   segments: Segment[];
   loading: boolean;
+  loadError: boolean;
+  onReload: () => void;
   selected: SummaryItem | null;
-  onSelect: (item: SummaryItem) => void;
+  onSelect: (item: SummaryItem, trigger: HTMLButtonElement) => void;
   onEdited: () => void;
   /** Failed notes: write them again (DESIGN §16 "Try again"). */
   onRetry: () => void;
-  status: string;
 }) {
+  const { status } = meeting;
+  const hasTranscript = segments.length > 0;
   const numbers = useMemo(
     () => (summary === null ? new Map<string, number>() : numberCitations(summary)),
     [summary],
@@ -196,18 +203,23 @@ export function NotesTab({
         <SkeletonRows rows={5} />
       </Card>
     );
-  // "Try again" after failed notes shows the same writing state, not the failed card with an
-  // enabled button that could queue several rewrites (2026-11-09 audit).
+  if (summary === null && loadError)
+    return (
+      <Card className="notes">
+        <p className="empty">Couldn’t load the notes.</p>
+        <Button onClick={onReload}>Try again</Button>
+      </Card>
+    );
+  // Keep the writing state visible while the user retries a failed run.
   if (summary === null && (status === 'processing' || fading)) {
-    // Notes are still being written; the Transcript tab (and video) can be used meanwhile.
     return (
       <Card className="processing">
         <span className="proc-dot" aria-hidden />
         <h2>Writing your notes…</h2>
         <p className="meta">
-          This usually takes under a minute. You can leave this page — we&rsquo;ll let you know when
-          they&rsquo;re ready. The transcript is ready now.
+          This usually takes under a minute. You can leave this page and come back later.
         </p>
+        {hasTranscript && <p className="meta">You can read the transcript now.</p>}
       </Card>
     );
   }
@@ -220,18 +232,21 @@ export function NotesTab({
             <Button variant="primary" onClick={onRetry}>
               Try again
             </Button>
-            <p className="meta">The transcript is still available.</p>
+            {hasTranscript && <p className="meta">The transcript is still available.</p>}
           </div>
         ) : (
           <p className="empty">
-            {status === 'too_short'
-              ? 'This meeting was too short for notes.'
-              : 'No notes for this meeting yet.'}
+            {status === 'recording'
+              ? 'Notes will be written after the recording ends.'
+              : status === 'too_short'
+                ? 'This meeting was too short for notes.'
+                : 'No notes were generated for this meeting.'}
           </p>
         )}
       </Card>
     );
   }
+  const hasPersonalNotes = summary.sections.some((section) => section.note !== null);
   const bullet = (item: SummaryItem) => (
     <Bullet
       key={item.id}
@@ -239,27 +254,35 @@ export function NotesTab({
       n={numbers.get(item.id)}
       selected={selected?.id === item.id}
       segments={segments}
-      onSelect={() => onSelect(item)}
+      onSelect={(trigger) => onSelect(item, trigger)}
       onEdited={onEdited}
     />
   );
   return (
     <Card className={`notes ${fading ? 'fading' : ''}`}>
-      <p className="legend">
-        <span className="legend-item">
-          <span className="swatch swatch-ink" aria-hidden /> You wrote this
-        </span>
-        <span className="legend-item">
-          <span className="swatch swatch-muted" aria-hidden /> Added from the conversation
-        </span>
-        <span className="legend-item">
-          <span className="cite cite-static" aria-hidden>
-            1
-          </span>{' '}
-          Click to see who said it
-        </span>
-      </p>
-      {summary.template === 'minutes' && meeting !== null ? (
+      {(hasPersonalNotes || numbers.size > 0) && (
+        <p className="legend">
+          {hasPersonalNotes && (
+            <>
+              <span className="legend-item">
+                <span className="swatch swatch-ink" aria-hidden /> You wrote this
+              </span>
+              <span className="legend-item">
+                <span className="swatch swatch-muted" aria-hidden /> Added from the conversation
+              </span>
+            </>
+          )}
+          {numbers.size > 0 && (
+            <span className="legend-item">
+              <span className="cite cite-static" aria-hidden>
+                1
+              </span>{' '}
+              Click to see who said it
+            </span>
+          )}
+        </p>
+      )}
+      {summary.template === 'minutes' ? (
         <MinutesView
           meeting={meeting}
           people={people}
@@ -276,7 +299,7 @@ export function NotesTab({
           {summary.sections.map((section, i) => (
             <section key={section.note?.id ?? `topic-${i}`} className="note-section">
               <h2 className={section.note === null ? 'topic-heading' : 'note-heading'}>
-                {section.note?.text ?? 'From the conversation'}
+                {section.note?.text ?? 'Topics discussed'}
               </h2>
               <p className="meta small num">
                 {section.note === null

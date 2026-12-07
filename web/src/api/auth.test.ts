@@ -8,6 +8,8 @@ import {
   WebAuth,
 } from './auth.ts';
 import { createHttpApi } from './http.ts';
+import { meetings, summaries } from './fixtures.ts';
+import { toNotesDoc } from '../lib/notes-doc.ts';
 
 const json = (status: number, body: unknown) =>
   new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
@@ -118,6 +120,48 @@ describe('WebAuth', () => {
 });
 
 describe('HTTP library API', () => {
+  it.each(['general', 'minutes'] as const)(
+    'keeps saved topics in %s notes and exports',
+    async (template) => {
+      const fixture = summaries.mtg_standup?.sections[0]?.items;
+      const meeting = meetings.find((m) => m.id === 'mtg_standup');
+      if (!fixture || !meeting) throw new Error('Missing synthetic standup fixture');
+      const topics = fixture.map((item) => ({ ...item, segmentIds: [] }));
+      const body = {
+        current: {
+          id: 'summary',
+          version: 1,
+          template,
+          language: 'english',
+          model: 'fixture',
+          overview: 'Weekly update.',
+          createdAt: meeting.startedAt,
+          items: topics,
+        },
+        candidate: null,
+        failed: false,
+        participants: [],
+        notes: [],
+      };
+      const auth = new WebAuth({
+        fetch: async (input) =>
+          String(input) === '/v1/auth/refresh' ? json(200, token('t')) : json(200, body),
+      });
+      const summary = await createHttpApi(auth).getSummary(meeting.id);
+      if (!summary) throw new Error('Expected saved summary');
+      const doc = toNotesDoc(meeting, summary, [], []);
+      if (template === 'minutes') {
+        expect(doc.minutes?.agenda).toEqual(topics.map((item) => item.text));
+        expect(doc.sections).toEqual([]);
+      } else {
+        expect(summary.sections).toEqual([{ note: null, items: topics }]);
+        expect(doc.sections[0]?.items.map(({ text, atMs }) => [text, atMs])).toEqual(
+          topics.map(({ text }) => [text, null]),
+        );
+      }
+    },
+  );
+
   it('maps 404 to null and normalizes null segment fields', async () => {
     const auth = new WebAuth({
       fetch: ((input: RequestInfo | URL) => {

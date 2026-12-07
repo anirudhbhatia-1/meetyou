@@ -6,8 +6,8 @@ pointer to where the full detail lives — the linked document stays the source 
 
 | Field | Value |
 |---|---|
-| Last updated | 2026-12-05 (Anirudh, Claude Code continuing Codex, transcription plan B1–B5 and A1–A2 implemented) |
-| Updated by | Anirudh (Claude Code) |
+| Last updated | 2026-12-07 (Anirudh, Codex, action item deadlines and evidence) |
+| Updated by | Anirudh (Codex) |
 | Repository | [anirudhbhatia-1/meetyou](https://github.com/anirudhbhatia-1/meetyou) — branches `main`, `anirudh`, `Gauravbro` |
 | Current stage | **Stage 4** complete in code; 2026-11-09 audit fixes landed; Stage-5 hardening planned (AUDIT §4); real Chrome/Meet checks pending (§7) |
 
@@ -208,6 +208,76 @@ Gaurav's S3-07..S3-11 — Gaurav should not start them).** **Stage 4 is complete
 ## 9. Session log
 
 Newest first. One entry per working session (either person).
+
+### 2026-12-07 — Anirudh (Codex) — Action item deadlines and evidence
+
+During summary validation, repeated action items with the same task, owner, deadline and cited
+segments produce one stored task. Distinct assignments remain separate. Deadline parsing handles
+EOD with an explicit day and common Devanagari phrases such as “कल शाम तक”. Alternative dates
+such as “Friday or Monday” remain spoken phrases when the provider supplies no calendar date.
+
+Home and the Action items list show the existing unverified warning for flagged, unedited tasks.
+Each task's checkbox uses the task text as its accessible name. Home offers a retry when its
+to-dos fail to load. Exercised completion, Undo, warning visibility and error recovery with
+synthetic meetings in Chromium at 375 and 1440 px. Changes apply when summaries are generated;
+existing meetings were not reprocessed.
+
+### 2026-12-07 — Anirudh (Codex) — Saved topics on the Notes tab
+
+The web HTTP adapter now includes stored topic items in a “Topics discussed” section for standard
+notes, after any personal note sections. The web downloads include the same topics. Formal
+minutes keep them in the agenda. The Notes legend shows the personal-note key and citation hint
+only when the summary contains the corresponding content. Notes without citations also hide the empty source panel.
+
+Exercised the HTTP adapter, rendered Notes tab and Share sheet's Markdown download in local Chromium
+at 375 and 1440 px using synthetic responses for topic-only, mixed, empty and formal minutes
+summaries. Added regression tests for topic retention in standard and formal notes. Staging and
+physical-device checks remain open.
+
+### 2026-12-07 — Anirudh (Codex) — Recognizable library rows and meeting availability
+
+Bare Meet-code titles in the library now lead with participant names or the meeting date. The
+stored title and searchable code stay intact. Meeting detail distinguishes recording expiry,
+notes generation failure, content fetch errors and empty transcripts. Expired recordings keep
+loaded text readable. Processing and failed meetings retain access to media past the scheduled
+retention deadline under D-02.
+
+Verified the library and detail states in Chromium with synthetic meetings at 375 and 1440 px,
+including retries after network failures and playback controls on retained recordings. The web
+production build and workspace checks passed (903 tests with local Redis). No staging or
+physical-device test in this session.
+
+### 2026-12-07 — Anirudh (Codex) — Return from a source to its note
+
+Decisions have stronger text contrast and more space between entries. Sidebar action items now
+show the same numbered sources as the notes, alongside the existing owner and due date.
+Opening a source from either location exposes a return button as the first keyboard action in
+the source region. It focuses the exact originating citation and brings it back into view.
+
+Verified with a long synthetic meeting in Chromium at 375 and 1440 px using touch emulation
+and keyboard navigation, with standard and reduced motion. Physical-device and assistive
+technology checks remain open.
+
+### 2026-12-07 — Anirudh (Codex) — Citation, transcript and library UX
+
+Notes and Ask now open the same focused source card. Unresolved IDs show an unavailable-source
+message. Resolved quotes keep their actual playback time, including zero, and remain readable after
+expiry. Transcript jumps focus the cited row, search honors reduced motion and retains typing focus,
+and “Go to playing line” returns to playback after manual reading. Library empty results name the
+query and selected filters. Clear search preserves filters, while Show all meetings resets them.
+
+Verified with local synthetic fixtures in Chromium, including a delayed video response, missing,
+partial and zero-time citations, Back navigation and manual scrolling during playback. The landing
+sample passed at 375 and 1440 px in both themes using pointer and keyboard controls; no landing
+edits. Matching screenshots captured at both sizes. Web production build and `pnpm check` passed
+(897 tests with local Redis). Real-device, screen-reader and staging checks remain unverified.
+Changes left uncommitted for review.
+
+### 2026-12-06 — Anirudh (Codex) — Transcription release verification
+
+Commit `e1b0399` is present on the local tracking refs for both branches. Its [staging rollout](https://github.com/anirudhbhatia-1/meetyou/actions/runs/47489521050) built and deployed healthy revisions, then failed the synthetic smoke step and successfully rolled back. Both staging gateway and worker image tags were verified at `8c1c8d3` on December 6. The failed execution had no remaining replica to inspect and the environment reported no Log Analytics destination. The internal smoke failure step is unresolved.
+
+Ran `pnpm check` with disposable Redis (892 passing tests) and built the staging MV3 extension. Exercised both writer orders on a disposable PostgreSQL server with the real rename API, batch worker, synthetic audio and a fake STT provider. A trigger barrier and PostgreSQL lock inspection confirmed that both operations actually overlapped. Rename-first returned 200 and the replacement row retained the correction. Batch-first replaced the cluster and the stale PATCH returned 404. This was a one-off verification outside the regular test suite. No production code changed. A metered smoke rerun, the paired language fixtures and a consented staging Meet remain pending.
 
 ### 2026-12-05 — Anirudh (Claude Code, continuing Codex) — Conservative speaker names and language regression tests
 

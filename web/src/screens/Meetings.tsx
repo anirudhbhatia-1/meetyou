@@ -19,10 +19,10 @@ import {
   TEMPLATE_LABEL,
   formatLength,
   formatWhen,
-  meetingTitle,
-  recordingLabel,
+  libraryMeetingLabel,
   type TemplateId,
 } from '../lib/format.ts';
+import { meetingRecordingLabel, recordingRetentionEnded } from '../lib/meeting-recording.ts';
 import { navigate } from '../lib/router.ts';
 import { useAsync } from '../lib/useAsync.ts';
 import { ConfirmAlert } from './ConfirmAlert.tsx';
@@ -43,6 +43,20 @@ const FILTERS: { value: Filter; label: string }[] = [
 
 /** Kept across navigation so Back from detail restores search and filter (DESIGN §3). */
 const remembered = { query: '', template: 'all' as Filter, folder: 'all' as string };
+
+export function emptyResultsMessage(
+  query: string,
+  template: Filter,
+  folder: string,
+  folderName?: string,
+) {
+  const meetings = template === 'all' ? 'meetings' : `${TEMPLATE_LABEL[template]} meetings`;
+  const location = folder === 'none' ? ' outside folders' : folderName ? ` in ${folderName}` : '';
+  const term = query.trim();
+  return term === ''
+    ? `No ${meetings}${location} yet.`
+    : `No ${meetings}${location} match “${term}”.`;
+}
 
 /** Open folder dialog (DESIGN §11.1). */
 type FolderDialog =
@@ -97,6 +111,10 @@ export function Meetings() {
     () => api.listMeetings({ query: debounced, template, folder }, count),
     [debounced, template, folder, count],
   );
+  const clearSearch = () => {
+    setQuery('');
+    setDebounced('');
+  };
   const refresh = () => {
     folders.reload();
     list.reload();
@@ -243,40 +261,10 @@ export function Meetings() {
         </div>
         {list.loading && list.data === undefined ? (
           <SkeletonRows />
-        ) : (list.data?.meetings ?? []).length === 0 ? (
+        ) : list.error && list.data === undefined ? null : (list.data?.meetings ?? []).length ===
+          0 ? (
           <div className="empty">
-            {debounced.trim() === '' && folder === 'none' && template === 'all' ? (
-              <p>Every meeting is in a folder.</p>
-            ) : debounced.trim() === '' && selected !== undefined && template === 'all' ? (
-              <>
-                <p>No meetings in {selected.name} yet.</p>
-                <Button variant="ghost" onClick={() => setFolder('all')}>
-                  Show all meetings
-                </Button>
-              </>
-            ) : debounced.trim() === '' && template !== 'all' ? (
-              <>
-                <p>
-                  No {TEMPLATE_LABEL[template]} meetings
-                  {selected !== undefined
-                    ? ` in ${selected.name}`
-                    : folder === 'none'
-                      ? ' outside folders'
-                      : ''}{' '}
-                  yet.
-                </p>
-                <Button
-                  variant="ghost"
-                  onClick={() => {
-                    setTemplate('all');
-                    setFolder('all');
-                  }}
-                >
-                  Show all meetings
-                </Button>
-              </>
-            ) : debounced.trim() === '' ? (
-              // DESIGN §16 "Library empty": a heading, then what to do.
+            {debounced.trim() === '' && template === 'all' && folder === 'all' ? (
               <>
                 <h2 className="card-title">No meetings yet</h2>
                 <p>
@@ -286,17 +274,35 @@ export function Meetings() {
               </>
             ) : (
               <>
-                <p>No meetings match &ldquo;{debounced}&rdquo;.</p>
-                <Button variant="ghost" onClick={() => setQuery('')}>
-                  Clear search
-                </Button>
+                <p>{emptyResultsMessage(debounced, template, folder, selected?.name)}</p>
+                {debounced.trim() !== '' && (
+                  <Button variant="ghost" onClick={clearSearch}>
+                    Clear search
+                  </Button>
+                )}
+                {(template !== 'all' || folder !== 'all') && (
+                  <Button
+                    variant="ghost"
+                    onClick={() => {
+                      clearSearch();
+                      setFolder('all');
+                      setTemplate('all');
+                    }}
+                  >
+                    Show all meetings
+                  </Button>
+                )}
               </>
             )}
           </div>
         ) : (
           <ul>
             {(list.data?.meetings ?? []).map((m) => {
-              const rec = recordingLabel(m.recordingExpiresAt, now);
+              const rec = meetingRecordingLabel(m, now);
+              const hasVideo = m.video?.status === 'ready' && !recordingRetentionEnded(m, now);
+              const meeting = libraryMeetingLabel(m);
+              const when = formatWhen(m.startedAt, now);
+              const folder = folderName(m.folderId);
               return (
                 <li key={m.id} className="table-line">
                   <button
@@ -306,18 +312,18 @@ export function Meetings() {
                   >
                     <span className="row-main">
                       <span className="row-title">
-                        {meetingTitle(m)}
-                        {m.video !== null && <Icon name="video" size={14} label="Has video" />}
+                        <span>{meeting.title}</span>
+                        {hasVideo && <Icon name="video" size={14} label="Has video" />}
                       </span>
                       <span className="meta">
                         {[
-                          ...m.participantNames,
+                          ...meeting.metadata,
                           TEMPLATE_LABEL[m.template],
-                          ...(folderName(m.folderId) !== null ? [folderName(m.folderId)] : []),
+                          ...(folder !== null ? [folder] : []),
                         ].join(' · ')}
                       </span>
                     </span>
-                    <span className="cell">{formatWhen(m.startedAt, now)}</span>
+                    <span className="cell">{when}</span>
                     <span className="cell num">{formatLength(m.startedAt, m.endedAt)}</span>
                     <span className="cell status-cell">
                       <StatusPill status={m.status} />
@@ -325,7 +331,7 @@ export function Meetings() {
                     </span>
                   </button>
                   <MoreMenu
-                    label={`More actions for ${meetingTitle(m)}`}
+                    label={`More actions for ${meeting.title}${meeting.meetCode === undefined ? '' : `, ${when}, ${meeting.meetCode}`}`}
                     onDelete={() => remove.request(m.id)}
                     onMove={() => setDialog({ kind: 'move', meetingId: m.id, current: m.folderId })}
                   />

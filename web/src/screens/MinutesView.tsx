@@ -25,7 +25,7 @@ export function MinutesView({
   segments: Segment[];
   numbers: Map<string, number>;
   selected: SummaryItem | null;
-  onSelect: (item: SummaryItem) => void;
+  onSelect: (item: SummaryItem, trigger: HTMLButtonElement) => void;
   onEdited: () => void;
 }) {
   const started = new Date(meeting.startedAt);
@@ -40,7 +40,7 @@ export function MinutesView({
       n={numbers.get(item.id)}
       selected={selected?.id === item.id}
       segments={segments}
-      onSelect={() => onSelect(item)}
+      onSelect={(trigger) => onSelect(item, trigger)}
       onEdited={onEdited}
     />
   );

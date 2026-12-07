@@ -1,6 +1,15 @@
 import { useState } from 'react';
 
-import { Banner, Button, Card, Checkbox, Segmented, SkeletonRows, useToast } from '@meetyou/ui';
+import {
+  Banner,
+  Button,
+  Card,
+  Checkbox,
+  Segmented,
+  SkeletonRows,
+  UnverifiedChip,
+  useToast,
+} from '@meetyou/ui';
 import { useAnalytics } from '../lib/analytics.ts';
 import { useApi } from '../lib/api-context.ts';
 import { formatDue } from '../lib/format.ts';
@@ -70,6 +79,7 @@ export function ActionItems({ onChanged }: { onChanged: () => void }) {
               return (
                 <li key={row.item.id} className="action-row">
                   <Checkbox
+                    label={row.item.text}
                     checked={done}
                     onChange={(checked) => {
                       void setStatus(row.item.id, checked ? 'done' : 'open').then((saved) => {
@@ -84,6 +94,7 @@ export function ActionItems({ onChanged }: { onChanged: () => void }) {
                   />
                   <span className="action-main">
                     <span className={`action-text ${done ? 'done' : ''}`}>{row.item.text}</span>
+                    {row.item.flagged && !row.item.userEdited && <UnverifiedChip />}
                     <a
                       className="meta link-muted"
                       href={href({ screen: 'detail', meetingId: row.meetingId, tab: 'notes' })}
