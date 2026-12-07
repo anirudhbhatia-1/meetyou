@@ -85,6 +85,31 @@ export function meetingTitle(meeting: { title: string }): string {
   return meeting.title.trim() === '' ? 'Untitled meeting' : meeting.title;
 }
 
+/** A bare Meet code gives the library less context than the people who attended. */
+export function libraryMeetingLabel(meeting: {
+  title: string;
+  startedAt: string;
+  participantNames: readonly string[];
+}): { title: string; metadata: readonly string[]; meetCode?: string } {
+  const code = meeting.title.trim();
+  if (!/^[a-z]{3}-[a-z]{4}-[a-z]{3}$/i.test(code)) {
+    return { title: meetingTitle(meeting), metadata: meeting.participantNames };
+  }
+
+  const names = [...new Set(meeting.participantNames.map((name) => name.trim()).filter(Boolean))];
+  const visibleNames = names.slice(0, 2).join(', ');
+  const more = names.length > 2 ? ` + ${names.length - 2} more` : '';
+  const date = new Date(meeting.startedAt).toLocaleDateString('en-GB', {
+    day: 'numeric',
+    month: 'long',
+  });
+  return {
+    title: visibleNames ? `${visibleNames}${more}` : `Google Meet on ${date}`,
+    metadata: [code],
+    meetCode: code,
+  };
+}
+
 /** "1 person" / "3 people": the participants plus you. */
 export function peopleLabel(others: number): string {
   const n = others + 1;

@@ -1,4 +1,4 @@
-import type { Segment } from '@meetyou/contracts';
+import type { Meeting, Segment } from '@meetyou/contracts';
 import { Button, Card, Icon, SkeletonRows, TextInput, useToast } from '@meetyou/ui';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 
@@ -7,6 +7,7 @@ import { useAnalytics } from '../lib/analytics.ts';
 import { useApi } from '../lib/api-context.ts';
 import { useMeetingAudio } from '../lib/audio.ts';
 import { formatClock, segmentLang } from '../lib/format.ts';
+import { recordingRetentionEnded } from '../lib/meeting-recording.ts';
 import { VideoPlayer, type PlayerHandle } from './VideoPlayer.tsx';
 
 /** A transcript search counts for analytics once the typing has paused this long. */
@@ -141,38 +142,60 @@ function SpeakerButton({
   );
 }
 
+export interface TranscriptJump {
+  segmentId: string;
+  lane: Segment['lane'];
+  continueAt: number | null;
+}
+
+function revealLine(list: HTMLOListElement | null, id: string, focus = false) {
+  const row = list?.querySelector<HTMLElement>(`[data-segment="${CSS.escape(id)}"]`);
+  if (!row) return;
+  if (focus) row.focus({ preventScroll: true });
+  row.scrollIntoView({
+    block: 'center',
+    behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth',
+  });
+}
+
 /** DESIGN §12.5 Transcript tab. */
 export function TranscriptTab({
-  meetingId,
+  meeting,
   segments,
   people,
   loading,
-  video,
+  loadError,
+  onReload,
   highlightIds,
-  startAt,
+  jump,
   onSpeakerRenamed,
 }: {
-  meetingId: string;
+  meeting: Meeting;
   segments: Segment[];
   people: Participant[];
   loading: boolean;
-  video: { status: string; durationMs: number | null } | null;
+  loadError: boolean;
+  onReload: () => void;
   highlightIds: string[];
-  startAt: number | null;
+  jump: TranscriptJump | null;
   onSpeakerRenamed: () => void;
 }) {
+  const { id: meetingId, status, video } = meeting;
   const api = useApi();
   const analytics = useAnalytics();
   const toast = useToast();
   const player = useRef<PlayerHandle>(null);
   const audio = useMeetingAudio(api, meetingId);
   const [videoNow, setVideoNow] = useState<number | null>(null);
+  const [videoPlaying, setVideoPlaying] = useState(false);
+  const handledJump = useRef<TranscriptJump | null>(null);
   const [query, setQuery] = useState('');
   const [hit, setHit] = useState(0);
   const [showEcho, setShowEcho] = useState(false);
   const list = useRef<HTMLOListElement>(null);
-  const ready = video?.status === 'ready';
-  const now = ready ? videoNow : audio.sessionMs;
+  const recordingExpired = recordingRetentionEnded(meeting, new Date());
+  const ready = !recordingExpired && video?.status === 'ready';
+  const now = recordingExpired ? null : ready ? videoNow : audio.sessionMs;
 
   const echoCount = segments.filter((s) => s.flags.includes('echo')).length;
   const visible = useMemo(
@@ -186,7 +209,21 @@ export function TranscriptTab({
     [visible, q],
   );
   const currentMatch = matches[Math.min(hit, matches.length - 1)];
-  useEffect(() => setHit(0), [q]);
+  const active = now === null ? undefined : visible.find((s) => now >= s.startMs && now < s.endMs);
+  useEffect(() => {
+    if (!jump || handledJump.current === jump) return;
+    const target = segments.find((s) => s.id === jump.segmentId);
+    if (target === undefined) return;
+    if (target.flags.includes('echo') && !showEcho) {
+      setShowEcho(true);
+      return;
+    }
+    handledJump.current = jump;
+    revealLine(list.current, jump.segmentId, true);
+    if (!recordingExpired && !ready && jump.continueAt !== null) {
+      void audio.playFrom(jump.lane, jump.continueAt);
+    }
+  }, [jump, segments, ready, recordingExpired, showEcho, audio]);
   useEffect(() => {
     if (q === '') return undefined;
     const timer = setTimeout(
@@ -197,9 +234,7 @@ export function TranscriptTab({
   }, [q, matches.length, meetingId, analytics]);
   useEffect(() => {
     if (currentMatch === undefined) return;
-    list.current
-      ?.querySelector(`[data-segment="${currentMatch}"]`)
-      ?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    revealLine(list.current, currentMatch);
   }, [currentMatch]);
 
   const play = (s: Segment) => {
@@ -208,7 +243,7 @@ export function TranscriptTab({
       return;
     }
     void audio.playFrom(s.lane, s.startMs).then((ok) => {
-      if (!ok) toast({ message: 'The recording for this line isn’t available any more.' });
+      if (!ok) toast({ message: 'Couldn’t play audio for this line.' });
     });
   };
   const step = (by: number) =>
@@ -216,12 +251,16 @@ export function TranscriptTab({
 
   return (
     <Card className="transcript">
-      {video !== null &&
+      {recordingExpired ? (
+        <p className="meta">Recording expired after the retention period.</p>
+      ) : (
+        video !== null &&
         (ready ? (
           <VideoPlayer
             ref={player}
             meetingId={meetingId}
-            startAt={startAt}
+            startAt={jump?.continueAt ?? null}
+            onPlayingChange={setVideoPlaying}
             onSessionTime={setVideoNow}
           />
         ) : (
@@ -229,76 +268,92 @@ export function TranscriptTab({
             {video.status === 'uploading' ? (
               <p className="meta">
                 <Icon name="video" /> Video is still uploading from the computer that recorded it.
-                Your notes and transcript are ready.
               </p>
             ) : video.status === 'processing' ? (
               <p className="meta">
                 <span className="proc-dot" aria-hidden /> Preparing video…
               </p>
             ) : video.status === 'failed' ? (
-              <p className="meta">Video couldn&rsquo;t be saved. Audio and notes are fine.</p>
+              <p className="meta">Video couldn&rsquo;t be saved.</p>
             ) : (
-              <p className="meta">Recording was deleted after the retention period.</p>
+              <p className="meta">Video was deleted after the retention period.</p>
             )}
           </div>
-        ))}
-      <div className="transcript-tools">
-        <div className="transcript-search">
-          <Icon name="search" size={16} />
-          <input
-            type="search"
-            className="transcript-search-input"
-            aria-label="Search in transcript"
-            placeholder="Search in transcript"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') {
-                e.preventDefault();
-                step(e.shiftKey ? -1 : 1);
-              }
-            }}
-          />
-          {q !== '' && (
-            <span className="meta small num" aria-live="polite">
-              {matches.length === 0
-                ? 'No matches'
-                : `${Math.min(hit, matches.length - 1) + 1} of ${matches.length}`}
-            </span>
-          )}
-          {matches.length > 1 && (
-            <>
-              <button
-                type="button"
-                className="icon-mini"
-                aria-label="Previous match"
-                onClick={() => step(-1)}
-              >
-                <Icon name="chevron-up" size={16} />
-              </button>
-              <button
-                type="button"
-                className="icon-mini"
-                aria-label="Next match"
-                onClick={() => step(1)}
-              >
-                <Icon name="chevron-down" size={16} />
-              </button>
-            </>
+        ))
+      )}
+      {segments.length > 0 && (
+        <div className="transcript-tools">
+          <div className="transcript-search">
+            <Icon name="search" size={16} />
+            <input
+              type="search"
+              className="transcript-search-input"
+              aria-label="Search in transcript"
+              placeholder="Search in transcript"
+              value={query}
+              onChange={(e) => {
+                setQuery(e.target.value);
+                setHit(0);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  step(e.shiftKey ? -1 : 1);
+                }
+              }}
+            />
+            {q !== '' && (
+              <span className="meta small num" aria-live="polite">
+                {matches.length === 0
+                  ? 'No matches'
+                  : `${Math.min(hit, matches.length - 1) + 1} of ${matches.length}`}
+              </span>
+            )}
+            {matches.length > 1 && (
+              <>
+                <button
+                  type="button"
+                  className="icon-mini"
+                  aria-label="Previous match"
+                  onClick={() => step(-1)}
+                >
+                  <Icon name="chevron-up" size={16} />
+                </button>
+                <button
+                  type="button"
+                  className="icon-mini"
+                  aria-label="Next match"
+                  onClick={() => step(1)}
+                >
+                  <Icon name="chevron-down" size={16} />
+                </button>
+              </>
+            )}
+          </div>
+          {echoCount > 0 && (
+            <Button variant="ghost" size="sm" onClick={() => setShowEcho((v) => !v)}>
+              {showEcho
+                ? 'Hide possible echo lines'
+                : `Show ${echoCount} possible echo ${echoCount === 1 ? 'line' : 'lines'}`}
+            </Button>
           )}
         </div>
-        {echoCount > 0 && (
-          <Button variant="ghost" size="sm" onClick={() => setShowEcho((v) => !v)}>
-            {showEcho
-              ? 'Hide possible echo lines'
-              : `Show ${echoCount} possible echo ${echoCount === 1 ? 'line' : 'lines'}`}
-          </Button>
-        )}
-      </div>
+      )}
       {loading && segments.length === 0 ? (
         <SkeletonRows rows={6} />
       ) : segments.length === 0 ? (
-        <p className="empty">No transcript for this meeting.</p>
+        loadError ? (
+          <>
+            <p className="empty">Couldn’t load the transcript.</p>
+            <Button onClick={onReload}>Try again</Button>
+          </>
+        ) : (
+          <p className="empty">
+            {status === 'recording' || status === 'processing'
+              ? 'No transcript lines are available yet.'
+              : 'No transcript was captured for this meeting.'}
+          </p>
+        )
       ) : (
         <ol className="segments" ref={list}>
           {visible.map((s) => {
@@ -310,16 +365,21 @@ export function TranscriptTab({
                 key={s.id}
                 data-segment={s.id}
                 className={cls}
+                tabIndex={-1}
                 aria-current={playingNow ? 'true' : undefined}
               >
-                <button
-                  type="button"
-                  className="segment-time"
-                  aria-label={`Play from ${formatClock(s.startMs)}`}
-                  onClick={() => play(s)}
-                >
-                  {formatClock(s.startMs)}
-                </button>
+                {recordingExpired ? (
+                  <span className="segment-time">{formatClock(s.startMs)}</span>
+                ) : (
+                  <button
+                    type="button"
+                    className="segment-time"
+                    aria-label={`Play from ${formatClock(s.startMs)}`}
+                    onClick={() => play(s)}
+                  >
+                    {formatClock(s.startMs)}
+                  </button>
+                )}
                 <span>
                   <SpeakerButton
                     meetingId={meetingId}
@@ -336,6 +396,15 @@ export function TranscriptTab({
             );
           })}
         </ol>
+      )}
+      {(ready ? videoPlaying : audio.playing) && active !== undefined && (
+        <Button
+          size="sm"
+          className="transcript-return"
+          onClick={() => revealLine(list.current, active.id, true)}
+        >
+          Go to playing line
+        </Button>
       )}
     </Card>
   );

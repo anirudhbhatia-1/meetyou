@@ -90,6 +90,7 @@ export function useMeetingAudio(api: LibraryApi, meetingId: string): MeetingAudi
   const element = useRef<HTMLAudioElement | null>(null);
   const lanes = useRef(new Map<'me' | 'them', LaneAudio | null>());
   const shared = useLaneCache(meetingId);
+  const request = useRef(0);
   const stop = useRef(() => element.current?.pause());
   const current = useRef<'me' | 'them' | null>(null);
   const [playing, setPlaying] = useState(false);
@@ -111,6 +112,7 @@ export function useMeetingAudio(api: LibraryApi, meetingId: string): MeetingAudi
     audio.addEventListener('ended', onStop);
     const loaded = lanes.current;
     return () => {
+      request.current += 1;
       audio.pause();
       audio.removeEventListener('timeupdate', onTime);
       audio.removeEventListener('play', onPlay);
@@ -125,6 +127,7 @@ export function useMeetingAudio(api: LibraryApi, meetingId: string): MeetingAudi
     async playFrom(lane, at) {
       const audio = element.current;
       if (audio === null) return false;
+      const attempt = ++request.current;
       if (!lanes.current.has(lane)) {
         const cache = shared.current?.lanes;
         let pending = cache?.get(lane);
@@ -132,7 +135,10 @@ export function useMeetingAudio(api: LibraryApi, meetingId: string): MeetingAudi
           pending = api.getAudio(meetingId, lane).catch(() => null);
           cache?.set(lane, pending);
         }
-        lanes.current.set(lane, await pending);
+        const loaded = await pending;
+        // The user may have changed sources during the download.
+        if (request.current !== attempt) return true;
+        lanes.current.set(lane, loaded);
       }
       const loaded = lanes.current.get(lane) ?? null;
       const fileMs = loaded === null ? null : sessionToFile(loaded.spans, at);
@@ -150,6 +156,7 @@ export function useMeetingAudio(api: LibraryApi, meetingId: string): MeetingAudi
       return true;
     },
     pause() {
+      request.current += 1;
       element.current?.pause();
     },
     playing,

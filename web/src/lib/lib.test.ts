@@ -9,6 +9,7 @@ import {
   formatLength,
   formatWhen,
   greeting,
+  libraryMeetingLabel,
   recordingLabel,
 } from './format.ts';
 import { href, parseRoute } from './router.ts';
@@ -38,6 +39,43 @@ describe('format (DESIGN §10–§14)', () => {
     expect(formatDue({ dueDate: '2026-11-08', duePhrase: 'Thursday tak' })).toBe('Sun 8 Nov');
     expect(formatDue({ dueDate: null, duePhrase: 'this week' })).toBe('this week');
     expect(formatDue({ dueDate: null, duePhrase: null })).toBe('No due date');
+  });
+
+  it('promotes participant names for a bare Meet code and retains the code', () => {
+    const startedAt = new Date(2026, 11, 7, 12).toISOString();
+    expect(
+      libraryMeetingLabel({
+        title: ' ABC-defg-hij ',
+        startedAt,
+        participantNames: [' Neha ', 'Rahul', 'Asha', 'Neha', ' '],
+      }),
+    ).toEqual({
+      title: 'Neha, Rahul + 1 more',
+      metadata: ['ABC-defg-hij'],
+      meetCode: 'ABC-defg-hij',
+    });
+    expect(libraryMeetingLabel({ title: 'abc-defg-hij', startedAt, participantNames: [] })).toEqual(
+      {
+        title: 'Google Meet on 7 December',
+        metadata: ['abc-defg-hij'],
+        meetCode: 'abc-defg-hij',
+      },
+    );
+  });
+
+  it('keeps descriptive titles and their participant metadata in place', () => {
+    const startedAt = new Date(2026, 11, 7, 12).toISOString();
+    expect(
+      libraryMeetingLabel({
+        title: 'Design review abc-defg-hij',
+        startedAt,
+        participantNames: ['Neha'],
+      }),
+    ).toEqual({ title: 'Design review abc-defg-hij', metadata: ['Neha'] });
+    expect(libraryMeetingLabel({ title: ' ', startedAt, participantNames: [] })).toEqual({
+      title: 'Untitled meeting',
+      metadata: [],
+    });
   });
 });
 
@@ -75,6 +113,17 @@ describe('mock API and citations', () => {
     expect(hit.meetings.map((m) => m.id)).toEqual(['mtg_q4_launch']);
     const standups = await api.listMeetings({ query: '', template: 'standup' });
     expect(standups.meetings.map((m) => m.id)).toEqual(['mtg_standup']);
+  });
+
+  it('finds a code-titled row by either its code or a participant name', async () => {
+    const api = createMockApi({ latencyMs: 0 });
+    await api.renameMeeting('mtg_q4_launch', 'abc-defg-hij');
+    for (const query of ['abc-defg-hij', 'Rahul Mehta']) {
+      const result = await api.listMeetings({ query, template: 'all' });
+      const meeting = result.meetings.find((m) => m.id === 'mtg_q4_launch');
+      expect(meeting).toBeDefined();
+      if (meeting !== undefined) expect(libraryMeetingLabel(meeting).meetCode).toBe('abc-defg-hij');
+    }
   });
 
   it('numbers citations in reading order and marks action items done', async () => {

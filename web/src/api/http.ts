@@ -50,6 +50,13 @@ function toMeetingSummary(body: MeetingSummaryResponse): MeetingSummary | null {
   const v: SummaryVersion | null = body.current;
   if (v === null) return null;
   const of = (kind: SummaryItem['kind']) => v.items.filter((i) => i.kind === kind);
+  const topics = of('topic');
+  const sections: MeetingSummary['sections'] = body.notes.map((note) => ({
+    note,
+    items: v.items.filter((i) => i.kind === 'anchor_detail' && i.anchorNoteId === note.id),
+  }));
+  // Formal minutes already present these topics as their agenda.
+  if (v.template !== 'minutes' && topics.length > 0) sections.push({ note: null, items: topics });
   return {
     summaryId: v.id,
     version: v.version,
@@ -59,14 +66,11 @@ function toMeetingSummary(body: MeetingSummaryResponse): MeetingSummary | null {
         ? null
         : { version: body.candidate.version, template: body.candidate.template },
     overview: v.overview,
-    sections: body.notes.map((note) => ({
-      note,
-      items: v.items.filter((i) => i.kind === 'anchor_detail' && i.anchorNoteId === note.id),
-    })),
+    sections,
     decisions: of('decision'),
     questions: of('question'),
     actionItems: of('action_item'),
-    topics: of('topic').map((i) => i.text),
+    topics: topics.map((i) => i.text),
     ...(v.language === 'english' || v.language === 'hindi' || v.language === 'hinglish'
       ? { language: v.language }
       : {}),

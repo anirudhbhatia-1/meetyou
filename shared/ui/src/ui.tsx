@@ -3,6 +3,7 @@ import type {
   ButtonHTMLAttributes,
   InputHTMLAttributes,
   KeyboardEvent,
+  MouseEventHandler,
   ReactNode,
   Ref,
   TextareaHTMLAttributes,
@@ -182,9 +183,11 @@ export function Switch({
 
 /** DESIGN §6.5 */
 export function Checkbox({
+  label,
   checked,
   onChange,
 }: {
+  label?: string;
   checked: boolean;
   onChange: (checked: boolean) => void;
 }) {
@@ -193,7 +196,7 @@ export function Checkbox({
       type="button"
       role="checkbox"
       aria-checked={checked}
-      aria-label={checked ? 'Mark as not done' : 'Mark as done'}
+      aria-label={label ?? (checked ? 'Mark as not done' : 'Mark as done')}
       className={`checkbox ${checked ? 'checkbox-on' : ''}`}
       onClick={() => onChange(!checked)}
     >
@@ -304,7 +307,7 @@ export function CitationChip({
 }: {
   n: number;
   selected: boolean;
-  onSelect: () => void;
+  onSelect: MouseEventHandler<HTMLButtonElement>;
 }) {
   return (
     <button

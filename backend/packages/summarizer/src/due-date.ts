@@ -111,17 +111,26 @@ function dayMonth(date: string, day: number, month: number): string | null {
  */
 export function resolveDuePhrase(phrase: string | null, meetingDate: string): string | null {
   if (phrase === null || validIsoDate(meetingDate) === null) return null;
-  const p = phrase
+  const normalized = phrase
     .toLowerCase()
     .replace(/[.,!?]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
-  if (p === '') return null;
+  const hindiDeadline = /^(आज|कल|परसों)(?: (?:शाम|रात|सुबह|दोपहर))? तक[।]?$/u.exec(normalized);
+  if (hindiDeadline) {
+    const days = hindiDeadline[1] === 'आज' ? 0 : hindiDeadline[1] === 'कल' ? 1 : 2;
+    return addDays(meetingDate, days);
+  }
+  // EOD describes a time within the stated day. Only a standalone EOD implies today.
+  const endOfDay = /\b(?:eod|end of (?:the )?day)\b/g;
+  const p = normalized.replace(endOfDay, ' ').replace(/\s+/g, ' ').trim();
+  if (/^(?:by |at )?(?:eod|end of (?:the )?day)(?: tak)?$/.test(normalized)) return meetingDate;
+  if (p === '' || /\b(?:or|ya)\b/.test(p)) return null;
   // Ambiguous by nature: never guessed.
   if (/\b(next|agle|agla|agli|coming|aane wale)\s+\w+/.test(p) && !/\bnext week\b/.test(p)) {
     return null;
   }
-  if (/\b(today|aaj|eod|end of (the )?day|tonight|aaj raat)\b/.test(p)) return meetingDate;
+  if (/\b(today|aaj|tonight)\b/.test(p)) return meetingDate;
   if (/\b(day after tomorrow|parso|parson)\b/.test(p)) return addDays(meetingDate, 2);
   if (/\b(tomorrow|kal|tmrw|tmr)\b/.test(p)) return addDays(meetingDate, 1);
   const inDays =

@@ -11,13 +11,8 @@ import { useEffect, useRef, useState } from 'react';
 import { useAnalytics } from '../lib/analytics.ts';
 import { useApi } from '../lib/api-context.ts';
 import { numberCitations } from '../lib/citations.ts';
-import {
-  formatLength,
-  formatWhen,
-  meetingTitle,
-  recordingLabel,
-  TEMPLATE_LABEL,
-} from '../lib/format.ts';
+import { formatLength, formatWhen, meetingTitle, TEMPLATE_LABEL } from '../lib/format.ts';
+import { meetingRecordingLabel } from '../lib/meeting-recording.ts';
 import { saveTextFile, toNotesDoc } from '../lib/notes-doc.ts';
 import { href, navigate, type DetailTab } from '../lib/router.ts';
 import { useAsync } from '../lib/useAsync.ts';
@@ -29,7 +24,7 @@ import { MoreMenu, useDeleteMeeting } from './MeetingMenu.tsx';
 import { NotesTab } from './NotesTab.tsx';
 import { ShareSheet } from './ShareSheet.tsx';
 import { CandidateBanner, ImprovedBanner, TemplateMenu } from './SummaryControls.tsx';
-import { TranscriptTab } from './TranscriptTab.tsx';
+import { TranscriptTab, type TranscriptJump } from './TranscriptTab.tsx';
 
 /** Finished meetings: their notes can be rewritten (a failed run included). */
 const SETTLED: ReadonlySet<string> = new Set(['ready', 'updated', 'failed', 'too_short']);
@@ -72,7 +67,31 @@ export function MeetingDetail({
   }, [tab, summary.data, meetingId, analytics]);
   // An answer's citation (Ask tab); the newest pick, note or answer, fills the citation card.
   const [askCite, setAskCite] = useState<AskCitation | null>(null);
-  const [playFrom, setPlayFrom] = useState<number | null>(null);
+  const [jump, setJump] = useState<TranscriptJump | null>(null);
+  const citationDestination = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (tab !== 'transcript') setJump(null);
+  }, [tab]);
+  const [sourceOrigin, setSourceOrigin] = useState<{
+    button: HTMLButtonElement;
+    label: string;
+    tab: DetailTab;
+  } | null>(null);
+  const revealSource = () => {
+    requestAnimationFrame(() => {
+      const card = citationDestination.current;
+      if (card === null) return;
+      card.focus({ preventScroll: true });
+      card.scrollIntoView({ block: 'nearest', behavior: 'instant' });
+    });
+  };
+  const selectNoteSource = (item: SummaryItem, button: HTMLButtonElement, label: string) => {
+    setSourceOrigin({ button, label, tab });
+    setSelected(item);
+    setAskCite(null);
+    revealSource();
+    analytics.track('citation_opened', { meetingId });
+  };
   const [renaming, setRenaming] = useState(false);
   const [sheet, setSheet] = useState<'share' | 'consent' | null>(null);
   const rename = (value: string) => {
@@ -185,7 +204,12 @@ export function MeetingDetail({
     );
   }
 
-  const rec = recordingLabel(m.recordingExpiresAt, now);
+  const citations = summary.data ? numberCitations(summary.data) : null;
+  const rec = meetingRecordingLabel(m, now);
+  const availableText = [
+    ...(summary.data ? ['notes'] : []),
+    ...(segments.data?.length ? ['transcript'] : []),
+  ].join(' and ');
   const folderName = (id: string | null) =>
     id === null ? null : (folders.data?.find((f) => f.id === id)?.name ?? null);
   const filedIn = folderName(m.folderId);
@@ -248,6 +272,9 @@ export function MeetingDetail({
             {m.participantNames.length === 0 ? 'You' : `${m.participantNames.join(', ')} and you`}
             {filedIn !== null && ` · ${filedIn}`}
             {rec !== null && ` · ${rec}`}
+            {rec === 'Recording expired' &&
+              availableText &&
+              `. You can still read your ${availableText}.`}
           </p>
           {renaming ? (
             <input
@@ -403,12 +430,10 @@ export function MeetingDetail({
                 summary={summary.data ?? null}
                 segments={segments.data ?? []}
                 loading={summary.loading}
+                loadError={summary.error && summary.data === undefined}
+                onReload={summary.reload}
                 selected={selected}
-                onSelect={(item) => {
-                  setSelected(item);
-                  setAskCite(null);
-                  analytics.track('citation_opened', { meetingId });
-                }}
+                onSelect={(item, button) => selectNoteSource(item, button, 'Back to note')}
                 onEdited={() => {
                   summary.reload();
                   onActionsChanged();
@@ -422,18 +447,18 @@ export function MeetingDetail({
                     })
                     .catch(() => toast({ message: 'Couldn’t start. Try again.' }));
                 }}
-                status={m.status}
               />
             )}
             {tab === 'transcript' && (
               <TranscriptTab
-                meetingId={meetingId}
+                meeting={m}
                 segments={segments.data ?? []}
                 people={people.data ?? []}
                 loading={segments.loading}
-                video={m.video}
+                loadError={segments.error}
+                onReload={segments.reload}
                 highlightIds={askCite?.segmentIds ?? selected?.segmentIds ?? []}
-                startAt={playFrom}
+                jump={jump}
                 onSpeakerRenamed={() => {
                   segments.reload();
                   people.reload();
@@ -446,29 +471,57 @@ export function MeetingDetail({
                 meetingId={meetingId}
                 selected={askCite}
                 onSelect={(cite) => {
+                  setSourceOrigin(null);
                   setAskCite(cite);
+                  revealSource();
                   setSelected(null);
                 }}
               />
             )}
             <aside className="rail">
-              <CitationCard
-                meeting={m}
-                item={askCite ?? selected}
-                number={
-                  askCite !== null
-                    ? askCite.number
-                    : selected === null || summary.data == null
-                      ? null
-                      : (numberCitations(summary.data).get(selected.id) ?? null)
-                }
-                segments={segments.data ?? []}
-                onShowInTranscript={(continueAt) => {
-                  if (continueAt !== null) setPlayFrom(continueAt);
-                  navigate({ screen: 'detail', meetingId, tab: 'transcript' });
-                }}
-              />
+              <div
+                className="citation-destination"
+                hidden={tab === 'notes' && !askCite && !citations?.size}
+                ref={citationDestination}
+                role="region"
+                aria-label="Where this came from"
+                tabIndex={-1}
+              >
+                {sourceOrigin?.tab === tab && sourceOrigin.button.isConnected && (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => {
+                      sourceOrigin.button.focus({ preventScroll: true });
+                      sourceOrigin.button.scrollIntoView({ block: 'center', behavior: 'instant' });
+                    }}
+                  >
+                    {sourceOrigin.label}
+                  </Button>
+                )}
+                <CitationCard
+                  meeting={m}
+                  item={askCite ?? selected}
+                  number={
+                    askCite !== null
+                      ? askCite.number
+                      : selected === null
+                        ? null
+                        : (citations?.get(selected.id) ?? null)
+                  }
+                  segments={segments.data ?? []}
+                  loading={segments.loading}
+                  loadError={segments.error}
+                  onReload={segments.reload}
+                  onShowInTranscript={(segment, continueAt) => {
+                    setJump({ segmentId: segment.id, lane: segment.lane, continueAt });
+                    navigate({ screen: 'detail', meetingId, tab: 'transcript' });
+                  }}
+                />
+              </div>
               <ActionItemsCard
+                selected={selected}
+                onSelect={(item, button) => selectNoteSource(item, button, 'Back to action item')}
                 summary={summary.data ?? null}
                 people={people.data ?? []}
                 onChanged={onActionsChanged}

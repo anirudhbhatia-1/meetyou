@@ -126,7 +126,18 @@ export function validateSummary(output: SummaryOutput, ctx: ValidationContext): 
     }
   }
   for (const d of output.decisions) push('decision', d.text, d.segment_ids);
+  const seenActions = new Set<string>();
   for (const a of output.action_items) {
+    // Overlapping transcript windows can contribute the same commitment to the merged summary.
+    const key = JSON.stringify([
+      a.task.trim(),
+      a.owner_participant_id,
+      a.due_date,
+      a.due_phrase?.trim() || null,
+      [...new Set(a.segment_ids)].sort(),
+    ]);
+    if (seenActions.has(key)) continue;
+    seenActions.add(key);
     let owner: string | null = a.owner_participant_id;
     if (owner === UNASSIGNED_OWNER || !participants.has(owner)) {
       if (owner !== UNASSIGNED_OWNER) report.ownersUnassigned += 1;

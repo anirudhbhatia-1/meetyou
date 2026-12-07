@@ -12,6 +12,13 @@ describe('resolveDuePhrase (S3-02, §10.2 step 5)', () => {
   it.each([
     ['aaj', '2026-11-07'],
     ['by EOD', '2026-11-07'],
+    ['tomorrow by EOD', '2026-11-08'],
+    ['kal EOD tak', '2026-11-08'],
+    ['आज तक', '2026-11-07'],
+    ['कल शाम तक', '2026-11-08'],
+    ['परसों तक।', '2026-11-09'],
+    ['end of day on Monday', '2026-11-09'],
+    ['day after tomorrow by EOD', '2026-11-09'],
     ['kal tak', '2026-11-08'],
     ['tomorrow', '2026-11-08'],
     ['parso', '2026-11-09'],
@@ -30,12 +37,19 @@ describe('resolveDuePhrase (S3-02, §10.2 step 5)', () => {
     expect(resolveDuePhrase(phrase, DATE)).toBe(expected);
   });
 
-  it.each(['next Friday', 'agle hafte kabhi', 'soon', 'jaldi', '31 Feb', ''])(
-    'leaves "%s" unresolved',
-    (phrase) => {
-      expect(resolveDuePhrase(phrase, DATE)).toBeNull();
-    },
-  );
+  it.each([
+    'next Friday',
+    'agle hafte kabhi',
+    'soon',
+    'jaldi',
+    'Friday or Monday',
+    'aaj ya kal',
+    'EOD after approval',
+    '31 Feb',
+    '',
+  ])('leaves "%s" unresolved', (phrase) => {
+    expect(resolveDuePhrase(phrase, DATE)).toBeNull();
+  });
 
   it('a weekday said on that weekday means next week', () => {
     expect(resolveDuePhrase('Saturday', DATE)).toBe('2026-11-14');
@@ -118,6 +132,34 @@ describe('validateSummary (S3-02)', () => {
     expect(byText('Book 3 rooms')?.flagged).toBe(true);
     expect(byText('Price is 40,000 per month')?.flagged).toBe(false);
     expect(byText('Send the quote')?.flagged).toBe(false);
+  });
+
+  it('keeps one copy of a repeated commitment, preserving distinct assignments and sources', () => {
+    const action = {
+      task: 'Send the quote',
+      owner_participant_id: 'prt_self',
+      due_date: null,
+      due_phrase: 'kal EOD tak',
+      segment_ids: [s1.id, s2.id],
+    };
+    const action_items = [
+      action,
+      { ...action, segment_ids: [s2.id, s1.id, s1.id] },
+      { ...action, owner_participant_id: 'prt_rishi' },
+      { ...action, due_phrase: 'aaj' },
+      { ...action, segment_ids: [s1.id] },
+    ];
+    const { items } = validateSummary({ ...output, action_items }, ctx);
+    expect(
+      items
+        .filter((i) => i.kind === 'action_item')
+        .map((i) => [i.ownerParticipantId, i.dueDate, i.segmentIds]),
+    ).toEqual([
+      ['prt_self', '2026-11-08', [s2.id, s1.id]],
+      ['prt_rishi', '2026-11-08', [s2.id, s1.id]],
+      ['prt_self', DATE, [s2.id, s1.id]],
+      ['prt_self', '2026-11-08', [s1.id]],
+    ]);
   });
 
   it('allows owners from the participant list only', () => {
