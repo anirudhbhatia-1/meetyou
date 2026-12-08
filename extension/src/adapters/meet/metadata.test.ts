@@ -301,6 +301,212 @@ describe('extractParticipants', () => {
     const participants = extractParticipants(dom);
     expect(participants).toEqual([{ displayName: 'Gaurav Sankhla', isSelf: false }]);
   });
+
+  it('marks modern self tile using Backgrounds/Reframe controls as isSelf', () => {
+    interface TreeNode {
+      className?: string;
+      textContent?: string;
+      attrs?: Record<string, string>;
+      children?: TreeNode[];
+      parent?: TreeNode | null;
+    }
+
+    const wrap = (node: TreeNode): Element => {
+      const matchesOne = (n: TreeNode, sel: string): boolean => {
+        const cls = (n.className ?? '').split(/\s+/);
+        if (sel.includes('oZRSLe') && cls.includes('oZRSLe')) return true;
+        if (
+          sel.includes('More options for') &&
+          (n.attrs?.['aria-label'] ?? '').includes('More options for')
+        )
+          return true;
+        if (
+          sel.includes('span.notranslate') &&
+          cls.includes('notranslate') &&
+          !cls.includes('google-symbols')
+        )
+          return true;
+        if (
+          (sel.includes('Backgrounds') || sel.includes('Reframe')) &&
+          ((n.attrs?.['aria-label'] ?? '').includes('Backgrounds') ||
+            (n.attrs?.['aria-label'] ?? '').includes('Reframe'))
+        )
+          return true;
+        return false;
+      };
+      const queryAll = (root: TreeNode, selector: string): TreeNode[] => {
+        const parts = selector.split(',').map((s) => s.trim());
+        const out: TreeNode[] = [];
+        const walk = (cur: TreeNode): void => {
+          if (cur !== root && parts.some((p) => matchesOne(cur, p))) out.push(cur);
+          for (const child of cur.children ?? []) {
+            child.parent = cur;
+            walk(child);
+          }
+        };
+        walk(root);
+        return out;
+      };
+      return {
+        textContent: node.textContent ?? '',
+        getAttribute: (attr: string) => node.attrs?.[attr] ?? null,
+        closest: (selector: string) => {
+          const parts = selector.split(',').map((s) => s.trim());
+          let cur: TreeNode | null | undefined = node;
+          while (cur !== null && cur !== undefined) {
+            const candidate: TreeNode = cur;
+            if (parts.some((p) => matchesOne(candidate, p))) return wrap(candidate);
+            cur = candidate.parent ?? null;
+          }
+          return null;
+        },
+        querySelector: (selector: string) => {
+          const first = queryAll(node, selector)[0];
+          return first !== undefined ? wrap(first) : null;
+        },
+        querySelectorAll: (selector: string) => queryAll(node, selector).map(wrap),
+      } as unknown as Element;
+    };
+
+    const selfTile: TreeNode = {
+      className: 'oZRSLe',
+      attrs: { 'data-participant-id': 'spaces/x/devices/1' },
+      children: [
+        { attrs: { 'aria-label': 'Reframe' } },
+        { attrs: { 'aria-label': 'More options for Gaurav Sankhla' } },
+      ],
+    };
+    const remoteTile: TreeNode = {
+      className: 'oZRSLe',
+      attrs: { 'data-participant-id': 'spaces/x/devices/2' },
+      children: [{ className: 'notranslate', textContent: 'vishal sharma' }],
+    };
+    const strayUiSpan: TreeNode = {
+      className: 'notranslate',
+      textContent: 'Random UI Label',
+    };
+    const root = wrap({ children: [selfTile, remoteTile, strayUiSpan] }) as unknown as ParentNode;
+
+    const participants = extractParticipants(root);
+    expect(participants).toEqual([
+      { displayName: 'Gaurav Sankhla', isSelf: true },
+      { displayName: 'vishal sharma', isSelf: false },
+    ]);
+  });
+
+  it('marks a minimized PiP self-tile without Backgrounds/Reframe as isSelf when selfDisplayName matches', () => {
+    const pipSelfTile = {
+      textContent: '',
+      getAttribute: (attr: string) =>
+        attr === 'data-participant-id' ? 'spaces/x/devices/1' : null,
+      closest: () => null,
+      querySelector: () => null,
+      querySelectorAll: (sel: string) => {
+        if (!sel.includes('More options')) return [];
+        return [
+          {
+            textContent: 'Gaurav Sankhla',
+            getAttribute: () => null,
+          } as unknown as Element,
+        ];
+      },
+    } as unknown as Element;
+    const remoteTile = {
+      textContent: '',
+      getAttribute: (attr: string) =>
+        attr === 'data-participant-id' ? 'spaces/x/devices/2' : null,
+      closest: () => null,
+      querySelector: () => null,
+      querySelectorAll: (sel: string) => {
+        if (!sel.includes('More options')) return [];
+        return [
+          {
+            textContent: 'Anirudh Bhatia',
+            getAttribute: () => null,
+          } as unknown as Element,
+        ];
+      },
+    } as unknown as Element;
+    const dom = {
+      querySelector: () => null,
+      querySelectorAll: (selector: string) =>
+        selector.includes('data-participant-id') ? [pipSelfTile, remoteTile] : [],
+    } as unknown as ParentNode;
+
+    const participants = extractParticipants(dom, { selfDisplayName: '  gaurav   sankhla ' });
+    expect(participants).toEqual([
+      { displayName: 'Gaurav Sankhla', isSelf: true },
+      { displayName: 'Anirudh Bhatia', isSelf: false },
+    ]);
+  });
+
+  it('extracts names from People sidebar listitems even with more_vert icons and role badges', () => {
+    const makeItem = (fullText: string, nameSpan: string): Element => {
+      const span = {
+        textContent: nameSpan,
+        getAttribute: () => null,
+      } as unknown as Element;
+      return {
+        textContent: fullText,
+        getAttribute: () => null,
+        querySelector: (sel: string) => (sel.includes('span.notranslate') ? span : null),
+      } as unknown as Element;
+    };
+    const items = [
+      makeItem('Gaurav Sankhla (You)Meeting hostmore_vert', 'Gaurav Sankhla'),
+      makeItem('vishal sharmamore_vert', 'vishal sharma'),
+    ];
+    const dom = {
+      querySelector: () => null,
+      querySelectorAll: (selector: string) => (selector.includes('Participants') ? items : []),
+    } as unknown as ParentNode;
+    const participants = extractParticipants(dom);
+    expect(participants).toEqual([
+      { displayName: 'Gaurav Sankhla', isSelf: true },
+      { displayName: 'vishal sharma', isSelf: false },
+    ]);
+  });
+
+  it('skips selfDisplayName fallback when duplicate tiles match or DOM self is already known', () => {
+    const makeTile = (id: string, name: string, domSelf = false): Element =>
+      ({
+        textContent: '',
+        getAttribute: (attr: string) =>
+          attr === 'data-participant-id' ? id : domSelf && attr === 'data-self-name' ? name : null,
+        closest: () => null,
+        querySelector: () => null,
+        querySelectorAll: (sel: string) =>
+          sel.includes('More options')
+            ? [{ textContent: name, getAttribute: () => null } as unknown as Element]
+            : [],
+      }) as unknown as Element;
+
+    const dupDom = {
+      querySelector: () => null,
+      querySelectorAll: (sel: string) =>
+        sel.includes('data-participant-id')
+          ? [makeTile('spaces/x/1', 'Gaurav Sankhla'), makeTile('spaces/x/2', 'Gaurav Sankhla')]
+          : [],
+    } as unknown as ParentNode;
+    expect(extractParticipants(dupDom, { selfDisplayName: 'Gaurav Sankhla' })).toEqual([
+      { displayName: 'Gaurav Sankhla', isSelf: false },
+    ]);
+
+    const domSelfKnown = {
+      querySelector: () => null,
+      querySelectorAll: (sel: string) =>
+        sel.includes('data-participant-id')
+          ? [
+              makeTile('spaces/x/self', 'Tester', true),
+              makeTile('spaces/x/other', 'Gaurav Sankhla'),
+            ]
+          : [],
+    } as unknown as ParentNode;
+    expect(extractParticipants(domSelfKnown, { selfDisplayName: 'Gaurav Sankhla' })).toEqual([
+      { displayName: 'Tester', isSelf: true },
+      { displayName: 'Gaurav Sankhla', isSelf: false },
+    ]);
+  });
 });
 
 describe('extractMeetingMetadata', () => {

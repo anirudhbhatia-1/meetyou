@@ -6,8 +6,8 @@ pointer to where the full detail lives — the linked document stays the source 
 
 | Field | Value |
 |---|---|
-| Last updated | 2026-12-07 (Anirudh, Codex, action item deadlines and evidence) |
-| Updated by | Anirudh (Codex) |
+| Last updated | 2026-12-08 (Gaurav, Google Antigravity, Meet self-tile attribution and muted join fixes) |
+| Updated by | Gaurav (Google Antigravity) |
 | Repository | [anirudhbhatia-1/meetyou](https://github.com/anirudhbhatia-1/meetyou) — branches `main`, `anirudh`, `Gauravbro` |
 | Current stage | **Stage 4** complete in code; 2026-11-09 audit fixes landed; Stage-5 hardening planned (AUDIT §4); real Chrome/Meet checks pending (§7) |
 
@@ -208,6 +208,12 @@ Gaurav's S3-07..S3-11 — Gaurav should not start them).** **Stage 4 is complete
 ## 9. Session log
 
 Newest first. One entry per working session (either person).
+
+### 2026-12-08 — Gaurav (Google Antigravity) — Meet self-tile attribution and muted join fixes
+
+- **Self-tile fallback (`me` vs `them`):** stored optional `displayName` from `/v1/me` via `extension/src/account-storage.ts`, `auth.ts` (`refreshProfile()`), and `service-worker.ts`, then wired `selfDisplayName` through `meet-content-script.ts` into `metadata.ts` and `speaker-signal.ts` so camera-off/unmarked self tiles mark `isSelf: true` only when DOM self markers are absent and a single participant matches (never over-attributing duplicate names).
+- **Selectors & call-settle grace:** merged `"Turn off microphone"` / `"Turn on microphone"` in `selectors.ts` (`IN_CALL_SELECTORS.micButton`) so muted joins stay `healthy`, and added a `2_000 ms` `IN_CALL_SETTLE_MS` recheck in `meet-content-script.ts`.
+- **Verification & review:** reviewed `e1b0399` Meet/API updates (`speakers.ts`, `live-speaker-evidence.ts`) and merged PR #9 (`978f69b`); kept local `tools/bot-spike/` untracked; verified Prettier, ESLint, TypeScript, Vitest (`32` files, `258` tests), and staging `dist/` build in `extension/` (real Chrome/Meet check pending).
 
 ### 2026-12-07 — Anirudh (Codex) — Action item deadlines and evidence
 

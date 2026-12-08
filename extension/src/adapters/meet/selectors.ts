@@ -76,8 +76,7 @@ export const IN_CALL_SELECTORS = {
     id: 'in-call.mic-button',
     description: 'Microphone mute/unmute button in active call',
     selectors: [
-      'button[aria-label*="Turn off microphone" i]',
-      'button[aria-label*="Turn on microphone" i]',
+      'button[aria-label*="Turn off microphone" i], button[aria-label*="Turn on microphone" i]',
       'button[jsname="B1qRre"]',
       'button[data-is-muted]',
     ],

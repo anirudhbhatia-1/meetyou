@@ -9,6 +9,7 @@
  * - ARCHITECTURE §4.6: DOM text read from Meet is untrusted input.
  */
 
+import { isSameDisplayName, normalizeDisplayName } from '../../account-storage.ts';
 import { extractMeetingCode } from './detector.ts';
 import {
   METADATA_SELECTORS,
@@ -65,6 +66,10 @@ const MEET_WORDS = new Set([
   'present',
   'raise hand',
   'reactions',
+  'meeting host',
+  'co-host',
+  'contributors',
+  'in the meeting',
 ]);
 
 /** A sentence ends with a period; "Jr." and initials ("A. K.") do too, so short last words pass. */
@@ -82,6 +87,11 @@ export interface ParticipantInfo {
 
 interface PeoplePanelParticipant extends ParticipantInfo {
   element: Element;
+}
+
+export interface ExtractParticipantsOptions {
+  /** Authenticated account name so minimized PiP self-tiles still resolve `isSelf: true`. */
+  readonly selfDisplayName?: string | null;
 }
 
 export interface MeetingMetadata {
@@ -184,6 +194,7 @@ export function cleanParticipantName(
 }
 
 export function findParentParticipantTile(element: Element): Element | null {
+  if (typeof element.closest !== 'function') return null;
   for (const selector of SPEAKER_SELECTORS.participantTile.selectors) {
     try {
       const match = element.closest(selector);
@@ -195,11 +206,23 @@ export function findParentParticipantTile(element: Element): Element | null {
   return null;
 }
 
+function isInsideParticipantTile(node: Element): boolean {
+  if (typeof node.closest !== 'function') return true;
+  return findParentParticipantTile(node) !== null;
+}
+
 export function isSelfParticipantTile(tile: Element): boolean {
-  return (
-    tile.getAttribute('data-self-name') !== null ||
-    queryWithFallbacks(tile, PARTICIPANT_SELECTORS.selfTileControl).element !== null
-  );
+  try {
+    if (typeof tile.getAttribute === 'function' && tile.getAttribute('data-self-name') !== null) {
+      return true;
+    }
+    if (typeof tile.querySelector === 'function') {
+      return queryWithFallbacks(tile, PARTICIPANT_SELECTORS.selfTileControl).element !== null;
+    }
+  } catch {
+    // Ignore mock/query errors
+  }
+  return false;
 }
 
 /** Reads individual rows only when Meet has rendered the People panel. */
@@ -207,24 +230,37 @@ export function extractPeoplePanelParticipants(container: ParentNode): PeoplePan
   const people: PeoplePanelParticipant[] = [];
   const seen = new Set<Element>();
   for (const selector of PARTICIPANT_SELECTORS.peoplePanelList.selectors) {
-    for (const element of container.querySelectorAll(selector)) {
+    let items: Iterable<Element>;
+    try {
+      items = container.querySelectorAll(selector);
+    } catch {
+      continue;
+    }
+    for (const element of items) {
       if (seen.has(element)) continue;
       seen.add(element);
-      const label = queryWithFallbacks(element, PARTICIPANT_SELECTORS.peoplePanelName).element;
-      const selfName = element.getAttribute('data-self-name');
-      const rowLabel = element.getAttribute('aria-label');
+      const canQuery = typeof element.querySelector === 'function';
+      const label = canQuery
+        ? queryWithFallbacks(element, PARTICIPANT_SELECTORS.peoplePanelName).element
+        : null;
+      const selfName =
+        typeof element.getAttribute === 'function' ? element.getAttribute('data-self-name') : null;
+      const rowLabel =
+        typeof element.getAttribute === 'function' ? element.getAttribute('aria-label') : null;
       const nameLabel = label?.getAttribute('aria-label') ?? label?.textContent;
-      const hasActions =
-        queryWithFallbacks(element, PARTICIPANT_SELECTORS.peoplePanelActions).element !== null;
+      const hasActions = canQuery
+        ? queryWithFallbacks(element, PARTICIPANT_SELECTORS.peoplePanelActions).element !== null
+        : false;
+      const fullText = element.textContent ?? '';
       const cleaned =
         cleanParticipantName(selfName ?? rowLabel, { tileLabel: true }) ??
         cleanParticipantName(nameLabel, { tileLabel: true }) ??
-        cleanParticipantName(hasActions ? null : element.textContent);
+        cleanParticipantName(hasActions ? null : fullText);
       if (cleaned !== null) {
         people.push({
           element,
           displayName: cleaned.name,
-          isSelf: cleaned.isSelf || selfName !== null,
+          isSelf: cleaned.isSelf || selfName !== null || SELF_SUFFIX_REGEX.test(fullText),
         });
       }
     }
@@ -234,12 +270,15 @@ export function extractPeoplePanelParticipants(container: ParentNode): PeoplePan
 
 /**
  * Extracts participant display names from the Meet DOM.
- * Probes both tile name labels and the participants list if open.
+ * Probes video tiles (with self-tile detection), tile name labels, and the People list if open.
  */
-export function extractParticipants(container: ParentNode): ParticipantInfo[] {
+export function extractParticipants(
+  container: ParentNode,
+  options: ExtractParticipantsOptions = {},
+): ParticipantInfo[] {
   const participantsMap = new Map<string, ParticipantInfo>();
 
-  // Check if self-name is known from data-self-name element
+  // Check if self-name is known from legacy data-self-name element
   let selfName: string | null = null;
   try {
     const selfEl = container.querySelector('div[data-self-name]');
@@ -247,7 +286,7 @@ export function extractParticipants(container: ParentNode): ParticipantInfo[] {
       const val = selfEl.getAttribute('data-self-name') ?? selfEl.textContent;
       const cleaned = cleanParticipantName(val);
       if (cleaned !== null) {
-        selfName = cleaned.name.toLowerCase();
+        selfName = normalizeDisplayName(cleaned.name) ?? cleaned.name.toLowerCase();
         participantsMap.set(selfName, {
           displayName: cleaned.name,
           isSelf: true,
@@ -258,31 +297,110 @@ export function extractParticipants(container: ParentNode): ParticipantInfo[] {
     // Ignore query error
   }
 
-  // 1. Probe video tile name labels & tile action buttons
+  let hasDomSelf = selfName !== null;
+  const seenTiles = new Set<Element>();
+  const selfNameTiles = new Set<Element>();
+  const selfNamePanelRows = new Set<Element>();
+  const selfNameLooseIds = new Set<string>();
+  const recordSelfNameCandidate = (
+    name: string,
+    target: 'tile' | 'panel' | 'loose',
+    element?: Element,
+    id?: string | null,
+  ): void => {
+    if (!isSameDisplayName(name, options.selfDisplayName)) return;
+    if (target === 'tile' && element !== undefined) selfNameTiles.add(element);
+    else if (target === 'panel' && element !== undefined) selfNamePanelRows.add(element);
+    else selfNameLooseIds.add(id ?? `loose:${selfNameLooseIds.size}`);
+  };
+
+  const upsert = (name: string, isSelfFlag: boolean): void => {
+    const key = normalizeDisplayName(name) ?? name.toLowerCase();
+    const existing = participantsMap.get(key);
+    const isSelf =
+      isSelfFlag || (selfName !== null && key === selfName) || (existing?.isSelf ?? false);
+    if (isSelf) {
+      hasDomSelf = true;
+      if (selfName === null) selfName = key;
+    }
+    participantsMap.set(key, {
+      displayName: name,
+      isSelf,
+    });
+  };
+
+  // 1a. Probe participant tile containers directly so modern self indicators
+  // ("Backgrounds"/"Reframe") reliably mark the user's own tile as isSelf: true.
+  for (const tileSelector of SPEAKER_SELECTORS.participantTile.selectors) {
+    try {
+      const tiles = container.querySelectorAll(tileSelector);
+      for (const tile of tiles) {
+        if (typeof tile.querySelectorAll !== 'function') continue;
+        const inPeoplePanel =
+          typeof tile.closest === 'function' &&
+          PARTICIPANT_SELECTORS.peoplePanelList.selectors.some((row) => tile.closest(row) !== null);
+        if (inPeoplePanel) continue;
+        seenTiles.add(tile);
+        const tileSelf = isSelfParticipantTile(tile);
+        let foundInTile = false;
+        for (const labelSelector of PARTICIPANT_SELECTORS.tileNameLabel.selectors) {
+          try {
+            for (const labelEl of tile.querySelectorAll(labelSelector)) {
+              const raw =
+                labelEl.getAttribute('data-self-name') ??
+                labelEl.getAttribute('aria-label') ??
+                labelEl.textContent;
+              const cleaned = cleanParticipantName(raw, { tileLabel: true });
+              if (cleaned !== null) {
+                upsert(cleaned.name, cleaned.isSelf || tileSelf);
+                recordSelfNameCandidate(cleaned.name, 'tile', tile);
+                foundInTile = true;
+                break;
+              }
+            }
+            if (foundInTile) break;
+          } catch {
+            continue;
+          }
+        }
+      }
+    } catch {
+      continue;
+    }
+  }
+
+  // 1b. Probe tile name labels & tile action buttons (handles flat DOM / mocks)
   for (const selector of PARTICIPANT_SELECTORS.tileNameLabel.selectors) {
     try {
       const nodes = container.querySelectorAll(selector);
       for (const node of nodes) {
+        // Never allow global non-tile UI spans to pollute participants
+        if (selector.includes('span.notranslate') && !isInsideParticipantTile(node)) {
+          continue;
+        }
         const ariaLabel = node.getAttribute('aria-label');
         const selfAttr = node.getAttribute('data-self-name');
         const rawText = selfAttr ?? ariaLabel ?? node.textContent;
-        const cleaned = cleanParticipantName(rawText);
+        const cleaned = cleanParticipantName(rawText, {
+          tileLabel: selector.includes('More options'),
+        });
 
         if (cleaned !== null) {
-          const key = cleaned.name.toLowerCase();
-          const existing = participantsMap.get(key);
           const tile = findParentParticipantTile(node);
-          const isSelf =
-            cleaned.isSelf ||
-            selfAttr !== null ||
-            (tile !== null && isSelfParticipantTile(tile)) ||
-            (selfName !== null && key === selfName) ||
-            (existing?.isSelf ?? false);
-
-          participantsMap.set(key, {
-            displayName: cleaned.name,
-            isSelf,
-          });
+          upsert(
+            cleaned.name,
+            cleaned.isSelf || selfAttr !== null || (tile !== null && isSelfParticipantTile(tile)),
+          );
+          if (tile !== null) {
+            recordSelfNameCandidate(cleaned.name, 'tile', tile);
+          } else if (!seenTiles.has(node)) {
+            const nodeId =
+              typeof node.getAttribute === 'function'
+                ? (node.getAttribute('data-participant-id') ??
+                  node.getAttribute('data-requested-participant-id'))
+                : null;
+            recordSelfNameCandidate(cleaned.name, 'loose', undefined, nodeId);
+          }
         }
       }
     } catch {
@@ -291,12 +409,22 @@ export function extractParticipants(container: ParentNode): ParticipantInfo[] {
   }
 
   // 2. Probe people panel if open
-  for (const { displayName, isSelf } of extractPeoplePanelParticipants(container)) {
-    const key = displayName.toLowerCase();
-    participantsMap.set(key, {
-      displayName,
-      isSelf: isSelf || (participantsMap.get(key)?.isSelf ?? false),
-    });
+  for (const { element, displayName, isSelf } of extractPeoplePanelParticipants(container)) {
+    upsert(displayName, isSelf);
+    recordSelfNameCandidate(displayName, 'panel', element);
+  }
+
+  // Only fall back to account displayName when DOM left self unmarked and at most one tile/row matches.
+  const fallbackKey = normalizeDisplayName(options.selfDisplayName);
+  const candidateCount =
+    selfNameTiles.size > 0 || selfNamePanelRows.size > 0
+      ? Math.max(selfNameTiles.size, selfNamePanelRows.size)
+      : selfNameLooseIds.size;
+  if (!hasDomSelf && fallbackKey !== null && candidateCount === 1) {
+    const match = participantsMap.get(fallbackKey);
+    if (match !== undefined) {
+      participantsMap.set(fallbackKey, { ...match, isSelf: true });
+    }
   }
 
   return Array.from(participantsMap.values());
@@ -308,10 +436,11 @@ export function extractParticipants(container: ParentNode): ParticipantInfo[] {
 export function extractMeetingMetadata(
   container: ParentNode,
   currentUrl?: string,
+  options?: ExtractParticipantsOptions,
 ): MeetingMetadata {
   const meetingCode = extractMeetingCode(currentUrl);
   const title = extractMeetingTitle(container, meetingCode);
-  const participants = extractParticipants(container);
+  const participants = extractParticipants(container, options);
 
   return {
     title,

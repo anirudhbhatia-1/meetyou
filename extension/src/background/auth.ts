@@ -1,5 +1,9 @@
 import { MeResponse, TokenResponse } from '@meetyou/contracts';
 
+import { ACCOUNT_KEY, parseAccount, type Account } from '../account-storage.ts';
+
+export { ACCOUNT_KEY, parseAccount, type Account };
+
 /**
  * Extension sign-in (ADR-0004 §4.1–4.3): Google authorization code + PKCE through
  * `chrome.identity.launchWebAuthFlow`, exchanged by the API for its own tokens. The refresh token
@@ -8,24 +12,11 @@ import { MeResponse, TokenResponse } from '@meetyou/contracts';
  * does not refresh needlessly. Only this module refreshes: rotation reuse revokes the family.
  */
 
-export const ACCOUNT_KEY = 'minutes.account';
 const REFRESH_KEY = 'minutes.refresh';
 const ACCESS_KEY = 'minutes.access';
 /** Refresh this long before the access token expires. */
 const EARLY_MS = 60_000;
 const TIMEOUT_MS = 10_000;
-
-/** What the side panel shows; never the tokens. */
-export interface Account {
-  email: string;
-}
-
-export function parseAccount(items: Record<string, unknown>): Account | null {
-  const value = items[ACCOUNT_KEY];
-  if (typeof value !== 'object' || value === null) return null;
-  const email = (value as Record<string, unknown>).email;
-  return typeof email === 'string' ? { email } : null;
-}
 
 interface StoredAccess {
   token: string;
@@ -96,7 +87,7 @@ export class ExtensionAuth {
       await this.#post('/v1/auth/google', { code, codeVerifier: verifier, redirectUri }),
     );
     await this.#save(tokens);
-    const account = { email: await this.#email(tokens.accessToken) };
+    const account = await this.#profile(tokens.accessToken);
     await chrome.storage.local.set({ [ACCOUNT_KEY]: account });
     return account;
   }
@@ -140,13 +131,26 @@ export class ExtensionAuth {
     return tokens.accessToken;
   }
 
-  async #email(accessToken: string): Promise<string> {
+  /** Populates `displayName` for already-signed-in accounts before Meet self-tile checks run. */
+  async refreshProfile(accessToken?: string): Promise<Account | null> {
+    const stored = parseAccount(await chrome.storage.local.get(ACCOUNT_KEY));
+    if (stored?.displayName !== undefined) return stored;
+    const token = accessToken ?? (await this.accessToken());
+    if (token === null) return stored;
+    const account = await this.#profile(token);
+    await chrome.storage.local.set({ [ACCOUNT_KEY]: account });
+    return account;
+  }
+
+  async #profile(accessToken: string): Promise<Account> {
     const response = await fetch(new URL('/v1/me', this.#options.apiUrl).href, {
       headers: { authorization: `Bearer ${accessToken}` },
       signal: AbortSignal.timeout(TIMEOUT_MS),
     });
     if (!response.ok) throw new HttpError('/v1/me', response.status);
-    return MeResponse.parse(await response.json()).email;
+    const me = MeResponse.parse(await response.json());
+    const displayName = me.displayName.trim();
+    return displayName === '' ? { email: me.email } : { email: me.email, displayName };
   }
 
   async #save(tokens: TokenResponse): Promise<void> {

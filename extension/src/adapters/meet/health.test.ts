@@ -214,6 +214,17 @@ describe('generateSelectorHealthReport', () => {
     expect(report.overallStatus).toBe('healthy');
   });
 
+  it('reports healthy when user joins an in-call session muted ("Turn on microphone")', () => {
+    const dom = createMockContainer([
+      'Leave call',
+      'Call controls',
+      'Turn on microphone',
+      'More options for ',
+    ]);
+    const report = generateSelectorHealthReport(dom, 'in_call');
+    expect(report.overallStatus).toBe('healthy');
+  });
+
   it('scopes descriptors correctly for lobby context', () => {
     const dom = createMockContainer(['Join now']);
     const report = generateSelectorHealthReport(dom, 'lobby');
