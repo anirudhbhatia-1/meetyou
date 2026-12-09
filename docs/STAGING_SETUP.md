@@ -109,7 +109,9 @@ curl -s https://meetyou-staging-api.bravebay-be9940ed.centralindia.azurecontaine
 az containerapp logs show -g meetyou-staging-rg -n meetyou-staging-gateway --tail 30 --type console   # gateway.listening … "storage":"azure","db":true,"redis":true
 az containerapp logs show -g meetyou-staging-rg -n meetyou-staging-worker  --tail 30 --type console   # worker.started
 ```
-Logs are live only (no workspace on the shared environment). Still to run by hand: a 2-minute
+Logs are live only (no workspace on the shared environment). CI deploy runs capture job logs
+(`migrate`, `smoke`) during execution and print recent app console/system logs before rolling
+back a failed rollout. Still to run by hand: a 2-minute
 recording with video (fragments PUT 201 to `*.blob.core.windows.net`, `video.finalized`, the web
 player plays) and a 60-minute recording on one WebSocket (ADR-0012 §4).
 
@@ -762,12 +764,14 @@ Two signals show it, both IDs and counts only:
    ```
 3. **Segment shape** (whole sentences, not fragments; scale plan step 1): the smoke job's
    `smoke.passed` line carries `segmentCount`, `medianSegmentMs` and `wordsPerSegmentCount`. Compare
-   runs across deploys in the job's console log:
+   runs directly in the GitHub Actions deploy log (`.github/scripts/run-aca-job.sh` streams job
+   logs while the replica runs), or inspect a recent execution with:
    ```bash
    az containerapp job execution list -n meetyou-staging-smoke -g meetyou-staging-rg --query '[0:5].name' -o tsv
    az containerapp job logs show -n meetyou-staging-smoke -g meetyou-staging-rg --execution <name> --container smoke --format text | grep smoke.passed
    ```
-   Logs of a finished execution disappear with its replica, so read them soon after the deploy.
+   Logs of a finished execution disappear with its replica, so manual lookups must run soon after
+   the deploy.
 4. **Meet captions (ADR-0015).** Migration 0013 adds `caption_signals` and the `caption` segment
    source; the deploy applies it like the others. The worker adds caption lines only with
    `CAPTION_COMPLETENESS=on` (leave it off until the UI marks such lines). The extension reads

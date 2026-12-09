@@ -6,7 +6,7 @@ pointer to where the full detail lives — the linked document stays the source 
 
 | Field | Value |
 |---|---|
-| Last updated | 2026-12-09 (Gaurav, Google Antigravity, merged main 29db395 into PR #10) |
+| Last updated | 2026-12-09 (Gaurav, Google Antigravity, S5-06 staging CI log capture) |
 | Updated by | Gaurav (Google Antigravity) |
 | Repository | [anirudhbhatia-1/meetyou](https://github.com/anirudhbhatia-1/meetyou) — branches `main`, `anirudh`, `Gauravbro` |
 | Current stage | **Stage 4** complete in code; 2026-11-09 audit fixes landed; Stage-5 hardening planned (AUDIT §4); real Chrome/Meet checks pending (§7) |
@@ -208,6 +208,13 @@ Gaurav's S3-07..S3-11 — Gaurav should not start them).** **Stage 4 is complete
 ## 9. Session log
 
 Newest first. One entry per working session (either person).
+
+### 2026-12-09 — Gaurav (Google Antigravity) — Staging CI job & failure log capture (S5-06)
+
+- **ACA job log streaming (`.github/scripts/run-aca-job.sh`):** added an optional 3rd container argument (`${3:-${job##*-}}` backward-compatible fallback), switched polling to `5 s` (240 iterations, 20 min max), and started live `az containerapp job logs show --follow --format text --tail 200` when `status` reaches `Running`, with process-state reaping, graceful stop/flush on terminal states, and a bounded `timeout 20` snapshot fallback for fast or missed streams so `migrate` and `smoke` telemetry (`smoke.passed` / `smoke.failed`) surface before replicas disappear.
+- **Pre-rollback app failure logs (`.github/workflows/deploy-staging.yml`):** passed explicit `migrate`/`smoke` container names to `run-aca-job.sh`, and added a `Collect failure logs` step before `Roll back the apps` (`console --tail 100` + `system --tail 30` for `worker`, `api`, `gateway`, `web` on `latestRevisionName`).
+- **Runbook & staging verification (`docs/STAGING_SETUP.md`):** updated §A.9 and §9.6 with automatic CI log capture; verified staging API `/health`, gateway `/healthz`, web `/`, and a live `2:22` Meet call on `bd7df58` (`You` + `vada pav` labels clean).
+- **Local checks:** `bash -n`, Prettier on edited YAML/Markdown, and `git diff --check`; live Azure Container Apps log streaming remains to be exercised on the next `main` staging deploy.
 
 ### 2026-12-09 — Anirudh (Codex) — Ten-person transcript verification
 
