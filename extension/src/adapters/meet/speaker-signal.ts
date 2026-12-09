@@ -10,6 +10,7 @@
  * - AGENTS §7: Logs must not contain participant names or emails; log IDs and counts only.
  */
 
+import { isSameDisplayName } from '../../account-storage.ts';
 import {
   cleanParticipantName,
   extractPeoplePanelParticipants,
@@ -29,6 +30,10 @@ export interface ActiveSpeakerEvent {
   readonly at: number;
 }
 
+export interface SpeakerDetectionOptions {
+  readonly selfDisplayName?: string | null;
+}
+
 /** A continuing speaker is reported again this often. */
 export const DEFAULT_HEARTBEAT_MS = 1_000;
 
@@ -37,6 +42,7 @@ export interface ActiveSpeakerObserverOptions {
   readonly silenceResetMs?: number;
   /** Repeat a signal this often while the same person keeps talking. */
   readonly heartbeatMs?: number;
+  readonly selfDisplayName?: string | null | (() => string | null | undefined);
 }
 
 /** FNV-1a (32-bit) as hex: stable per name within a call, not reversible at a glance. */
@@ -107,10 +113,37 @@ function extractTileIdentity(tile: Element): ActiveSpeakerInfo | null {
 }
 
 /**
+ * Marks a single tile as `isSelf` from `selfDisplayName` only when Meet's DOM left self unmarked
+ * and exactly one participant matches that name (so duplicate names never misclassify remotes).
+ */
+function applySelfDisplayNameFallback(
+  people: ActiveSpeakerInfo[],
+  selfDisplayName: string | null | undefined,
+): ActiveSpeakerInfo[] {
+  if (selfDisplayName === undefined || selfDisplayName === null || people.some((p) => p.isSelf)) {
+    return people;
+  }
+  let matchIndex = -1;
+  for (let i = 0; i < people.length; i++) {
+    if (isSameDisplayName(people[i]?.displayName, selfDisplayName)) {
+      if (matchIndex !== -1) return people;
+      matchIndex = i;
+    }
+  }
+  if (matchIndex === -1) return people;
+  return people.map((person, index) =>
+    index === matchIndex ? { ...person, isSelf: true } : person,
+  );
+}
+
+/**
  * Detects currently active speakers in the Google Meet DOM.
  * Returns an array of active speaker records.
  */
-export function detectActiveSpeakers(container: ParentNode): ActiveSpeakerInfo[] {
+export function detectActiveSpeakers(
+  container: ParentNode,
+  options?: SpeakerDetectionOptions,
+): ActiveSpeakerInfo[] {
   const speakers: ActiveSpeakerInfo[] = [];
   const seenIds = new Set<string>();
 
@@ -138,10 +171,17 @@ export function detectActiveSpeakers(container: ParentNode): ActiveSpeakerInfo[]
 
   if (!speakers.some((speaker) => !speaker.isSelf)) return speakers;
   const panel = extractPeoplePanelParticipants(container);
-  if (!panel.some((person) => person.isSelf)) return speakers;
+  const selfName = options?.selfDisplayName ?? null;
+  if (panel.length === 0 && selfName === null) return speakers;
+  if (!panel.some((person) => person.isSelf) && selfName === null) return speakers;
 
-  const roster = collectRoster(container, panel);
-  return speakers.map((speaker) => {
+  const domRoster = collectRoster(container, panel);
+  const roster =
+    domRoster.length === 0
+      ? domRoster
+      : applySelfDisplayNameFallback(domRoster, options?.selfDisplayName);
+  const hasRosterSelf = roster.some((person) => person.isSelf) || panel.some((p) => p.isSelf);
+  const reconciled = speakers.map((speaker) => {
     const identified = roster.find((person) => person.participantId === speaker.participantId);
     if (identified?.isSelf) return { ...speaker, isSelf: true };
 
@@ -153,14 +193,21 @@ export function detectActiveSpeakers(container: ParentNode): ActiveSpeakerInfo[]
     const sameName = roster.filter((person) => person.displayName?.toLowerCase() === name);
     return sameName.length === 1 && sameName[0]?.isSelf ? { ...speaker, isSelf: true } : speaker;
   });
+  return domRoster.length === 0 && !hasRosterSelf
+    ? applySelfDisplayNameFallback(reconciled, options?.selfDisplayName)
+    : reconciled;
 }
 
 /**
  * The visible meeting roster (FR-DET-04), preferring tile identities to keep the same IDs as
  * active-speaker signals. The People panel also lists participants whose tiles aren't visible.
  */
-export function detectParticipantTiles(container: ParentNode): ActiveSpeakerInfo[] {
-  return collectRoster(container, extractPeoplePanelParticipants(container));
+export function detectParticipantTiles(
+  container: ParentNode,
+  options?: SpeakerDetectionOptions,
+): ActiveSpeakerInfo[] {
+  const panel = extractPeoplePanelParticipants(container);
+  return applySelfDisplayNameFallback(collectRoster(container, panel), options?.selfDisplayName);
 }
 
 function collectRoster(
@@ -171,7 +218,10 @@ function collectRoster(
   for (const selector of SPEAKER_SELECTORS.participantTile.selectors) {
     try {
       for (const tile of container.querySelectorAll(selector)) {
-        if (PARTICIPANT_SELECTORS.peoplePanelList.selectors.some((row) => tile.closest(row))) {
+        if (
+          typeof tile.closest === 'function' &&
+          PARTICIPANT_SELECTORS.peoplePanelList.selectors.some((row) => tile.closest(row))
+        ) {
           continue;
         }
         const identity = extractTileIdentity(tile);
@@ -271,10 +321,14 @@ export function observeActiveSpeakers(
   function evaluate(): void {
     isEvaluating = false;
     const now = Date.now();
+    const selfDisplayName =
+      typeof options.selfDisplayName === 'function'
+        ? options.selfDisplayName()
+        : options.selfDisplayName;
     for (const [id, state] of talking) {
       if (now - state.seenAt > silenceResetMs) talking.delete(id);
     }
-    for (const speaker of detectActiveSpeakers(container)) {
+    for (const speaker of detectActiveSpeakers(container, { selfDisplayName })) {
       const state = talking.get(speaker.participantId);
       if (state === undefined || now - state.sentAt >= heartbeatMs) {
         talking.set(speaker.participantId, { seenAt: now, sentAt: now });

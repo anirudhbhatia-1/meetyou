@@ -543,9 +543,115 @@ describe('Meet Active-Speaker Signal Adapter (S1-08)', () => {
       ]);
       expect(detectActiveSpeakers(doc)).toEqual([{ ...local, isSelf: false }]);
     });
+
+    it('marks a camera-off PiP self-tile without DOM self badges using selfDisplayName', () => {
+      const pipSelf: MockDomNode = {
+        attributes: { 'data-participant-id': 'spaces/s/devices/self' },
+        children: [{ attributes: { class: 'notranslate' }, textContent: 'Gaurav Sankhla' }],
+      };
+      const remote: MockDomNode = {
+        attributes: { 'data-participant-id': 'spaces/s/devices/other' },
+        children: [{ attributes: { class: 'notranslate' }, textContent: 'Anirudh Bhatia' }],
+      };
+      const speakingWave: MockDomNode = {
+        attributes: { 'data-is-speaking': 'true', jsname: 'x3Eknd' },
+      };
+      pipSelf.children?.push(speakingWave);
+      const rootNode: MockDomNode = { children: [pipSelf, remote] };
+      const doc = {
+        querySelectorAll: (sel: string) => queryAll(rootNode, sel).map((d) => makeMockElement(d)),
+      } as unknown as ParentNode;
+
+      expect(detectParticipantTiles(doc, { selfDisplayName: 'Gaurav Sankhla' })).toEqual([
+        { participantId: 'spaces/s/devices/self', displayName: 'Gaurav Sankhla', isSelf: true },
+        { participantId: 'spaces/s/devices/other', displayName: 'Anirudh Bhatia', isSelf: false },
+      ]);
+      expect(detectActiveSpeakers(doc, { selfDisplayName: 'gaurav sankhla' })).toEqual([
+        { participantId: 'spaces/s/devices/self', displayName: 'Gaurav Sankhla', isSelf: true },
+      ]);
+    });
+
+    it('skips selfDisplayName fallback when duplicate names or an existing DOM self tile exist', () => {
+      const wave: MockDomNode = { attributes: { 'data-is-speaking': 'true', jsname: 'x3Eknd' } };
+      const tileOne: MockDomNode = {
+        attributes: { 'data-participant-id': 'spaces/s/devices/1' },
+        children: [{ attributes: { class: 'notranslate' }, textContent: 'Gaurav Sankhla' }],
+      };
+      const tileTwo: MockDomNode = {
+        attributes: { 'data-participant-id': 'spaces/s/devices/2' },
+        children: [{ attributes: { class: 'notranslate' }, textContent: 'Gaurav Sankhla' }, wave],
+      };
+      const dupDoc = {
+        querySelectorAll: (sel: string) =>
+          queryAll({ children: [tileOne, tileTwo] }, sel).map((d) => makeMockElement(d)),
+      } as unknown as ParentNode;
+
+      expect(detectParticipantTiles(dupDoc, { selfDisplayName: 'Gaurav Sankhla' })).toEqual([
+        { participantId: 'spaces/s/devices/1', displayName: 'Gaurav Sankhla', isSelf: false },
+        { participantId: 'spaces/s/devices/2', displayName: 'Gaurav Sankhla', isSelf: false },
+      ]);
+      expect(detectActiveSpeakers(dupDoc, { selfDisplayName: 'Gaurav Sankhla' })).toEqual([
+        { participantId: 'spaces/s/devices/2', displayName: 'Gaurav Sankhla', isSelf: false },
+      ]);
+
+      const domSelfTile: MockDomNode = {
+        attributes: { 'data-participant-id': 'spaces/s/devices/self' },
+        children: [
+          { attributes: { 'aria-label': 'Reframe' } },
+          { attributes: { class: 'notranslate' }, textContent: 'Tester Account' },
+        ],
+      };
+      const sameNameRemote: MockDomNode = {
+        attributes: { 'data-participant-id': 'spaces/s/devices/remote' },
+        children: [{ attributes: { class: 'notranslate' }, textContent: 'Gaurav Sankhla' }, wave],
+      };
+      const domSelfDoc = {
+        querySelectorAll: (sel: string) =>
+          queryAll({ children: [domSelfTile, sameNameRemote] }, sel).map((d) => makeMockElement(d)),
+      } as unknown as ParentNode;
+
+      expect(detectParticipantTiles(domSelfDoc, { selfDisplayName: 'Gaurav Sankhla' })).toEqual([
+        { participantId: 'spaces/s/devices/self', displayName: 'Tester Account', isSelf: true },
+        { participantId: 'spaces/s/devices/remote', displayName: 'Gaurav Sankhla', isSelf: false },
+      ]);
+      expect(detectActiveSpeakers(domSelfDoc, { selfDisplayName: 'Gaurav Sankhla' })).toEqual([
+        { participantId: 'spaces/s/devices/remote', displayName: 'Gaurav Sankhla', isSelf: false },
+      ]);
+    });
   });
 
   describe('observeActiveSpeakers', () => {
+    it('reads dynamic selfDisplayName callback so delayed profile hydration marks self', () => {
+      vi.useFakeTimers();
+      const wave: MockDomNode = { attributes: { 'data-is-speaking': 'true' } };
+      const pipSelf: MockDomNode = {
+        attributes: { 'data-participant-id': 'p-self' },
+        children: [{ attributes: { class: 'notranslate' }, textContent: 'Gaurav Sankhla' }, wave],
+      };
+      const rootNode: MockDomNode = { children: [pipSelf] };
+      let currentSelf: string | null = 'Gaurav Sankhla';
+      const doc = {
+        body: {} as HTMLElement,
+        querySelectorAll: (sel: string) => queryAll(rootNode, sel).map((d) => makeMockElement(d)),
+      } as unknown as Document;
+
+      const onSpeakerActive = vi.fn();
+      const unsubscribe = observeActiveSpeakers(doc, onSpeakerActive, {
+        selfDisplayName: () => currentSelf,
+      });
+
+      expect(onSpeakerActive).toHaveBeenCalledWith(
+        expect.objectContaining({
+          speaker: expect.objectContaining({
+            participantId: 'p-self',
+            displayName: 'Gaurav Sankhla',
+            isSelf: true,
+          }),
+        }),
+      );
+      currentSelf = null;
+      unsubscribe();
+    });
     it('notifies on active speaker changes with throttling and deduplication', () => {
       vi.useFakeTimers();
 

@@ -276,6 +276,7 @@ let settingsFetchedAt = 0;
  */
 async function refreshAccountSettings(force = false): Promise<void> {
   if (auth === null) return;
+  await auth.refreshProfile().catch((error: unknown) => logError('profile refresh failed', error));
   if (!force && Date.now() - settingsFetchedAt < SETTINGS_REFRESH_MS) return;
   try {
     const token = await auth.accessToken();
@@ -896,7 +897,10 @@ chrome.runtime.onInstalled.addListener((details) => {
       .create({ url: 'onboarding/index.html' })
       .catch((error: unknown) => logError('open onboarding failed', error));
   }
-  if (details.reason === 'update') enqueueCapture(resumePendingVideo);
+  if (details.reason === 'update') {
+    void refreshAccountSettings(true);
+    enqueueCapture(resumePendingVideo);
+  }
 });
 
 chrome.runtime.onStartup.addListener(() => {

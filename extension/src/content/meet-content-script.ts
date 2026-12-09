@@ -27,6 +27,7 @@ import { PromptChip } from './prompt-chip.ts';
 import { RecordingPill, type RecordingSnapshot } from './recording-pill.ts';
 import { postChatMessage } from '../adapters/meet/chat.ts';
 import { rightPanelInset } from '../adapters/meet/side-panel.ts';
+import { ACCOUNT_KEY, parseAccount } from '../account-storage.ts';
 import {
   ACCOUNT_SETTINGS_KEY,
   accountSettingsFrom,
@@ -39,6 +40,7 @@ let stopObserving: (() => void) | null = null;
 let stopMuteObserving: (() => void) | null = null;
 let stopSpeakerObserving: (() => void) | null = null;
 let stopRosterWatching: (() => void) | null = null;
+let healthRecheckTimer: ReturnType<typeof setTimeout> | null = null;
 /** Reports a call where no one is ever marked as talking (Meet changed its page); null outside calls. */
 let marksWatchdog: MarksWatchdog | null = null;
 let stopCaptionObserving: (() => void) | null = null;
@@ -50,7 +52,7 @@ let stopCaptionObserving: (() => void) | null = null;
  */
 function captionSpeakerId(speaker: string): string | undefined | null {
   const name = speaker.replace(/\s+/g, ' ').trim().toLowerCase();
-  const matches = detectParticipantTiles(document).filter(
+  const matches = detectParticipantTiles(document, { selfDisplayName }).filter(
     (p) => p.displayName?.replace(/\s+/g, ' ').trim().toLowerCase() === name,
   );
   if (matches.some((p) => p.isSelf) || name === 'you') return null;
@@ -60,11 +62,14 @@ function captionSpeakerId(speaker: string): string | undefined | null {
 /** Sends the roster now (a recording just started); null while not in a call. */
 let sendRosterNow: (() => void) | null = null;
 let lastRecordingStatus: string | null = null;
+let selfDisplayName: string | null = null;
 
 /** How often the tile roster is read while in a call (cheap: one query per tile selector). */
 const ROSTER_EVERY_MS = 5_000;
 /** An unchanged roster is sent again after this many reads (30 s). */
 const ROSTER_RESEND_TICKS = 6;
+/** Delay before flagging broken health or zero participants after entering `in_call` (UI mount grace). */
+const IN_CALL_SETTLE_MS = 2_000;
 let tornDown = false;
 
 /** After an extension reload or update this script's runtime is gone (`chrome.runtime.id`). */
@@ -79,6 +84,10 @@ function contextValid(): boolean {
 function teardown(): void {
   if (tornDown) return;
   tornDown = true;
+  if (healthRecheckTimer !== null) {
+    clearTimeout(healthRecheckTimer);
+    healthRecheckTimer = null;
+  }
   stopObserving?.();
   stopObserving = null;
   stopMuteObserving?.();
@@ -135,10 +144,25 @@ if (contextValid()) {
     promptChip.setOffered(account.offerPrompt);
     promptChip.setPostsNotice(MEET_CHAT_NOTICE_ENABLED && account.consentMode !== 'off');
     promptChip.setRecordVideo(recordVideoFrom(items) && videoAllowed(account));
+
+    const nextSelfName = parseAccount(items)?.displayName ?? null;
+    if (nextSelfName !== selfDisplayName) {
+      selfDisplayName = nextSelfName;
+      sendRosterNow?.();
+      const current = detectCallState(document, window.location.href);
+      if (current.state === 'in_call') {
+        notifyExtension({
+          type: 'meet.state-changed',
+          snapshot: current,
+          metadata: extractMeetingMetadata(document, window.location.href, { selfDisplayName }),
+          healthReport: generateSelectorHealthReport(document, current.state),
+        });
+      }
+    }
   };
   let latest: Record<string, unknown> = {};
   chrome.storage.local
-    .get([RECORD_VIDEO_KEY, ACCOUNT_SETTINGS_KEY])
+    .get([RECORD_VIDEO_KEY, ACCOUNT_SETTINGS_KEY, ACCOUNT_KEY])
     .then((items) => {
       latest = items;
       apply(items);
@@ -148,11 +172,13 @@ if (contextValid()) {
     if (areaName !== 'local') return;
     const video = changes[RECORD_VIDEO_KEY];
     const account = changes[ACCOUNT_SETTINGS_KEY];
-    if (video === undefined && account === undefined) return;
+    const profile = changes[ACCOUNT_KEY];
+    if (video === undefined && account === undefined && profile === undefined) return;
     latest = {
       ...latest,
       ...(video !== undefined ? { [RECORD_VIDEO_KEY]: video.newValue } : {}),
       ...(account !== undefined ? { [ACCOUNT_SETTINGS_KEY]: account.newValue } : {}),
+      ...(profile !== undefined ? { [ACCOUNT_KEY]: profile.newValue } : {}),
     };
     apply(latest);
   });
@@ -193,15 +219,21 @@ function watchRoster(): () => void {
     read();
   };
   const read = (): void => {
-    const others = detectParticipantTiles(document)
+    const others = detectParticipantTiles(document, { selfDisplayName })
       .filter((p) => !p.isSelf && p.displayName !== undefined)
       .map((p) => ({ participantId: p.participantId, displayName: p.displayName ?? '' }));
     const key = JSON.stringify(others);
+    const changed = key !== last;
     // Also resent now and then: a recording started after the last change still needs it (the
     // recorder ignores names it already has).
-    if (key === last && ++unchanged < ROSTER_RESEND_TICKS) return;
+    if (!changed && ++unchanged < ROSTER_RESEND_TICKS) return;
     last = key;
     unchanged = 0;
+    if (changed) {
+      console.log(
+        `[Zeno] Roster updated (remote=${others.length}, selfProfile=${selfDisplayName !== null})`,
+      );
+    }
     notifyExtension({ type: 'meet.roster', participants: others, at: Date.now() });
   };
   read();
@@ -221,7 +253,8 @@ function updateSignalObservers(state: string): void {
       });
     }
     marksWatchdog ??= watchMissingMarks({
-      remoteTiles: () => detectParticipantTiles(document).filter((p) => !p.isSelf).length,
+      remoteTiles: () =>
+        detectParticipantTiles(document, { selfDisplayName }).filter((p) => !p.isSelf).length,
       onMissing: ({ remoteTiles, secondsInCall }) => {
         console.warn(
           `[Zeno] No speaking marks after ${secondsInCall} s with ${remoteTiles} others`,
@@ -235,18 +268,22 @@ function updateSignalObservers(state: string): void {
       },
     });
     if (stopSpeakerObserving === null) {
-      stopSpeakerObserving = observeActiveSpeakers(document, (event) => {
-        marksWatchdog?.mark();
-        // AGENTS §7: no names in logs; Meet's own participant IDs are not logged either.
-        console.log(`[Zeno] Active speaker changed (self=${event.speaker.isSelf})`);
-        notifyExtension({
-          type: 'meet.speaker-active',
-          participantId: event.speaker.participantId,
-          displayName: event.speaker.displayName,
-          isSelf: event.speaker.isSelf,
-          at: event.at,
-        });
-      });
+      stopSpeakerObserving = observeActiveSpeakers(
+        document,
+        (event) => {
+          marksWatchdog?.mark();
+          // AGENTS §7: no names in logs; Meet's own participant IDs are not logged either.
+          console.log(`[Zeno] Active speaker changed (self=${event.speaker.isSelf})`);
+          notifyExtension({
+            type: 'meet.speaker-active',
+            participantId: event.speaker.participantId,
+            displayName: event.speaker.displayName,
+            isSelf: event.speaker.isSelf,
+            at: event.at,
+          });
+        },
+        { selfDisplayName: () => selfDisplayName },
+      );
     }
     stopRosterWatching ??= watchRoster();
     if (MEET_CAPTIONS_ENABLED && stopCaptionObserving === null) {
@@ -276,6 +313,17 @@ function updateSignalObservers(state: string): void {
   }
 }
 
+function logSelectorHealth(healthReport: SelectorHealthReport): void {
+  if (healthReport.overallStatus === 'degraded') {
+    console.warn('[Zeno] Selector health is DEGRADED (fallback matched):', healthReport);
+  } else if (healthReport.overallStatus === 'broken') {
+    const unmatched = healthReport.entries
+      .filter((entry) => entry.required && !entry.matched)
+      .map((entry) => entry.descriptorId);
+    console.error('[Zeno] Selector health is BROKEN:', { unmatched, report: healthReport });
+  }
+}
+
 function broadcastState(
   snapshot: ReturnType<typeof detectCallState>,
   metadata: MeetingMetadata,
@@ -285,15 +333,43 @@ function broadcastState(
     teardown();
     return;
   }
+  if (healthRecheckTimer !== null) {
+    clearTimeout(healthRecheckTimer);
+    healthRecheckTimer = null;
+  }
   // AGENTS §7: Never log participant names or meeting titles. Log IDs and counts only.
   console.log(
     `[Zeno] Call state: ${snapshot.state} | Participants: ${metadata.participants.length} | Health: ${healthReport.overallStatus}`,
   );
 
-  if (healthReport.overallStatus === 'degraded') {
-    console.warn('[Zeno] Selector health is DEGRADED (fallback matched):', healthReport);
-  } else if (healthReport.overallStatus === 'broken' && snapshot.state === 'in_call') {
-    console.error('[Zeno] Selector health is BROKEN:', healthReport);
+  const shouldSettleInCall =
+    snapshot.state === 'in_call' &&
+    (healthReport.overallStatus === 'broken' || metadata.participants.length === 0);
+
+  if (shouldSettleInCall) {
+    // Meet often renders `Leave call` slightly before control bar and tiles finish mounting.
+    healthRecheckTimer = setTimeout(() => {
+      healthRecheckTimer = null;
+      if (tornDown || !contextValid()) return;
+      const current = detectCallState(document, window.location.href);
+      if (current.state !== 'in_call') return;
+      const settledMetadata = extractMeetingMetadata(document, window.location.href, {
+        selfDisplayName,
+      });
+      const settledHealth = generateSelectorHealthReport(document, current.state);
+      console.log(
+        `[Zeno] Call state settled: ${current.state} | Participants: ${settledMetadata.participants.length} | Health: ${settledHealth.overallStatus}`,
+      );
+      logSelectorHealth(settledHealth);
+      notifyExtension({
+        type: 'meet.state-changed',
+        snapshot: current,
+        metadata: settledMetadata,
+        healthReport: settledHealth,
+      });
+    }, IN_CALL_SETTLE_MS);
+  } else if (snapshot.state === 'in_call' || healthReport.overallStatus === 'degraded') {
+    logSelectorHealth(healthReport);
   }
 
   // Update prompt chip visibility based on call state (DESIGN §8.2)
@@ -317,7 +393,7 @@ if (contextValid()) {
 // Detection on load and on every change: `observeCallState` evaluates immediately, so the first
 // state is broadcast exactly once.
 stopObserving = observeCallState(document, (snapshot) => {
-  const metadata = extractMeetingMetadata(document, window.location.href);
+  const metadata = extractMeetingMetadata(document, window.location.href, { selfDisplayName });
   const healthReport = generateSelectorHealthReport(document, snapshot.state);
   broadcastState(snapshot, metadata, healthReport);
 });
@@ -332,7 +408,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
 
   if (message.type === 'meet.get-state') {
     const current = detectCallState(document, window.location.href);
-    const metadata = extractMeetingMetadata(document, window.location.href);
+    const metadata = extractMeetingMetadata(document, window.location.href, { selfDisplayName });
     const healthReport = generateSelectorHealthReport(document, current.state);
     const muteState = detectMuteState(document);
     sendResponse({ snapshot: current, metadata, healthReport, muteState });

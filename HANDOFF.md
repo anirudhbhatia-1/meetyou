@@ -6,8 +6,8 @@ pointer to where the full detail lives — the linked document stays the source 
 
 | Field | Value |
 |---|---|
-| Last updated | 2026-12-09 (Anirudh, Claude Code, Meet captions as a signal (ADR-0015), zeno-test Postgres) |
-| Updated by | Anirudh (Claude Code) |
+| Last updated | 2026-12-09 (Gaurav, Google Antigravity, merged main 29db395 into PR #10) |
+| Updated by | Gaurav (Google Antigravity) |
 | Repository | [anirudhbhatia-1/meetyou](https://github.com/anirudhbhatia-1/meetyou) — branches `main`, `anirudh`, `Gauravbro` |
 | Current stage | **Stage 4** complete in code; 2026-11-09 audit fixes landed; Stage-5 hardening planned (AUDIT §4); real Chrome/Meet checks pending (§7) |
 
@@ -217,6 +217,12 @@ voices. Synthetic gateway and worker tests cover nine remote voices and the micr
 including overlapping timestamps, a returning voice, a missing short reply and collapsed
 diarization. Worker fixtures verify stored text and names against supplied participant signals.
 Real ten-person acoustic recognition and live Meet capture have not been measured.
+
+### 2026-12-08 — Gaurav (Google Antigravity) — Meet self-tile attribution and muted join fixes
+
+- **Self-tile fallback (`me` vs `them`):** stored optional `displayName` from `/v1/me` via `extension/src/account-storage.ts`, `auth.ts` (`refreshProfile()`), and `service-worker.ts`, then wired `selfDisplayName` through `meet-content-script.ts` into `metadata.ts` and `speaker-signal.ts` so camera-off/unmarked self tiles mark `isSelf: true` only when DOM self markers are absent and a single participant matches (never over-attributing duplicate names).
+- **Selectors & call-settle grace:** merged `"Turn off microphone"` / `"Turn on microphone"` in `selectors.ts` (`IN_CALL_SELECTORS.micButton`) so muted joins stay `healthy`, and added a `2_000 ms` `IN_CALL_SETTLE_MS` recheck in `meet-content-script.ts`.
+- **Verification & sync:** merged `origin/main` (`29db395`) into PR #10 (`Gauravbro`), passing `{ selfDisplayName }` into `captionSpeakerId` and `watchMissingMarks`; kept local `tools/bot-spike/` untracked; verified Prettier, ESLint, TypeScript, Vitest, and staging `dist/` build in `extension/`.
 
 ### 2026-12-08 — Anirudh (Codex) — Batch transcript speaker turns
 
