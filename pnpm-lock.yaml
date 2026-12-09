@@ -273,6 +273,9 @@ importers:
       '@meetyou/db':
         specifier: workspace:*
         version: link:../db
+      '@meetyou/hinglish':
+        specifier: workspace:*
+        version: link:../../../shared/hinglish
       '@meetyou/log':
         specifier: workspace:*
         version: link:../log

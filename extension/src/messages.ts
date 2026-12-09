@@ -132,6 +132,16 @@ export type OffscreenMessage =
       /** When Meet showed the change (wall clock, ms): the recorder maps it to the session clock. */
       at: number;
     }
+  /** A settled Meet caption line on the recorded tab (ADR-0015): a signal, never the transcript. */
+  | {
+      target: 'offscreen';
+      type: 'capture.caption';
+      /** Meet's ID for the speaker when the name matched one person; absent when unknown. */
+      participantId?: string;
+      text: string;
+      /** When the line first appeared (wall clock, ms). */
+      at: number;
+    }
   /** Everyone else Meet shows a tile for on the recorded tab (S3-04 speaker naming, FR-DET-04). */
   | {
       target: 'offscreen';
@@ -362,6 +372,9 @@ export function parseOffscreenMessage(message: unknown): OffscreenMessage | null
   if (message.type === 'capture.roster') {
     return parseRoster(message);
   }
+  if (message.type === 'capture.caption') {
+    return parseCaption(message);
+  }
   if (
     message.type === 'capture.start' &&
     typeof message.streamId === 'string' &&
@@ -518,6 +531,40 @@ export function parseSpeakerSignal(
     type: 'capture.speaker',
     participantId: id,
     ...(name === '' ? {} : { displayName: name.slice(0, 200) }),
+    at,
+  };
+}
+
+/**
+ * `meet.signal-missing` from the content script (remaining plan part A): counts only, clamped,
+ * so nothing but two small numbers reaches the analytics event.
+ */
+export function parseSignalMissing(
+  message: Record<string, unknown>,
+): { remoteTiles: number; secondsInCall: number } | null {
+  const count = (value: unknown): number | null =>
+    typeof value === 'number' && Number.isInteger(value) && value >= 0
+      ? Math.min(value, 1_000_000)
+      : null;
+  const remoteTiles = count(message.remoteTiles);
+  const secondsInCall = count(message.secondsInCall);
+  if (remoteTiles === null || secondsInCall === null) return null;
+  return { remoteTiles, secondsInCall };
+}
+
+/** `meet.caption` (content script) or `capture.caption` (to the recorder), ADR-0015. */
+export function parseCaption(
+  message: Record<string, unknown>,
+): Extract<OffscreenMessage, { type: 'capture.caption' }> | null {
+  const id = typeof message.participantId === 'string' ? message.participantId.trim() : '';
+  const text = typeof message.text === 'string' ? message.text.trim().slice(0, 2_000) : '';
+  const at = typeof message.at === 'number' && Number.isFinite(message.at) ? message.at : null;
+  if (text === '' || at === null || id.length > 200) return null;
+  return {
+    target: 'offscreen',
+    type: 'capture.caption',
+    ...(id === '' ? {} : { participantId: id }),
+    text,
     at,
   };
 }

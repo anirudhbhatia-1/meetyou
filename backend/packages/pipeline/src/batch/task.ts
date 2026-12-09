@@ -5,6 +5,7 @@ import {
   storeSegments,
   transcriptLanguageMode,
   type Db,
+  type WorkspaceTx,
 } from '@meetyou/db';
 import { createLogger, errorCode } from '@meetyou/log';
 import {
@@ -23,14 +24,15 @@ import {
   carryNames,
   coversSpeech,
   hasSpeech,
-  lineEvidence,
   MATERIAL_CHANGE,
+  planRemoteReplacement,
   speakerTurns,
   mapSegmentIds,
   transcriptChange,
 } from './align.ts';
 import { joinLaneAudio, type TimeMap } from './lane-audio.ts';
-import { applySpeakerNames, loadSpeakerEvidence } from './naming.ts';
+import { addMissingCaptionLines } from './captions.ts';
+import { applySpeakerNames, loadSpeakerEvidence, participantRowsByExternalId } from './naming.ts';
 
 export const MEETING_RETRANSCRIBE = 'meeting.retranscribe';
 
@@ -88,23 +90,20 @@ export function toSegments(
 ): NewSegment[] {
   const passId = newUlid();
   return batch.flatMap((b) => {
-    const cluster =
-      lane === 'them' && b.speaker !== undefined
-        ? `batch_${passId}_spk_${b.speaker + 1}`
-        : undefined;
     const words = b.words.map((w) => ({
       text: w.text,
       startMs: time.toSession(w.startMs),
       endMs: time.toSession(w.endMs),
     }));
-    const runs: (typeof words)[] = [];
-    for (const w of words) {
+    const runs: { speaker: number | undefined; words: typeof words }[] = [];
+    for (const [index, word] of words.entries()) {
+      const speaker = lane === 'them' ? (b.words[index]?.speaker ?? b.speaker) : undefined;
       const run = runs.at(-1);
-      const last = run?.at(-1);
-      if (run !== undefined && last !== undefined && w.startMs - last.endMs <= SPLIT_GAP_MS) {
-        run.push(w);
+      const last = run?.words.at(-1);
+      if (run && last && run.speaker === speaker && word.startMs - last.endMs <= SPLIT_GAP_MS) {
+        run.words.push(word);
       } else {
-        runs.push([w]);
+        runs.push({ speaker, words: [word] });
       }
     }
     const pieces =
@@ -115,29 +114,37 @@ export function toSegments(
               startMs: time.toSession(b.startMs),
               endMs: time.toSession(b.endMs),
               words,
+              speaker: runs[0]?.speaker ?? b.speaker,
             },
           ]
-        : runs.map((run) => ({
-            text: run.map((w) => w.text).join(' '),
-            startMs: run[0]?.startMs ?? 0,
-            endMs: run.at(-1)?.endMs ?? 0,
-            words: run,
+        : runs.map(({ words, speaker }) => ({
+            text: words.map((w) => w.text).join(' '),
+            startMs: words[0]?.startMs ?? 0,
+            endMs: words.at(-1)?.endMs ?? 0,
+            words,
+            speaker,
           }));
-    return pieces.map((piece) => ({
-      id: `seg_${newUlid()}`,
-      workspaceId,
-      meetingId,
-      lane,
-      ...(cluster !== undefined ? { speakerClusterId: cluster, cluster } : {}),
-      startMs: piece.startMs,
-      endMs: Math.max(piece.startMs, piece.endMs),
-      text: piece.text,
-      rawText: piece.text,
-      language: b.language ?? 'und',
-      source: 'batch' as const,
-      flags: [],
-      words: piece.words,
-    }));
+    return pieces.map((piece) => {
+      const cluster =
+        lane === 'them' && piece.speaker !== undefined
+          ? `batch_${passId}_spk_${piece.speaker + 1}`
+          : undefined;
+      return {
+        id: `seg_${newUlid()}`,
+        workspaceId,
+        meetingId,
+        lane,
+        ...(cluster !== undefined ? { speakerClusterId: cluster, cluster } : {}),
+        startMs: piece.startMs,
+        endMs: Math.max(piece.startMs, piece.endMs),
+        text: piece.text,
+        rawText: piece.text,
+        language: b.language ?? 'und',
+        source: 'batch' as const,
+        flags: [],
+        words: piece.words,
+      };
+    });
   });
 }
 
@@ -152,6 +159,11 @@ export function retranscribeTask(deps: {
   db: Db;
   bucket: ObjectBucket;
   stt: SttBatchProvider | null;
+  /**
+   * ADR-0015: add Meet caption lines where the audio lost the words. Off until the web and side
+   * panel mark such lines as "from captions" (DESIGN addition pending).
+   */
+  captionCompleteness?: boolean;
 }) {
   return defineTask(
     MEETING_RETRANSCRIBE,
@@ -178,13 +190,11 @@ export function retranscribeTask(deps: {
           .where('isSelf', '=', false)
           .orderBy('createdAt')
           .execute();
-        // Glossary, then the people Meet showed, then the calendar invite's (ADR-0013).
-        return calendarKeyterms(
-          sessionKeyterms(
-            await glossaryTerms(tx),
-            names.map((n) => n.displayName),
-          ),
-          await calendarAttendees(tx, meetingId),
+        // The people Meet showed first, then the invite's people and companies, then the
+        // glossary: the provider trims from the end (ADR-0013, scale plan step 6).
+        return sessionKeyterms(
+          calendarKeyterms(await glossaryTerms(tx), await calendarAttendees(tx, meetingId)),
+          names.map((n) => n.displayName),
         );
       });
 
@@ -238,6 +248,12 @@ export function retranscribeTask(deps: {
       const outcome = await deps.db.inWorkspace(workspaceId, async (tx) => {
         // Serialized with summary writes; the meeting may have been deleted during the STT calls.
         if (!(await lockMeeting(tx, meetingId))) return null;
+        /** ADR-0015 §3.3: caption lines where the audio lost the words, when switched on. */
+        const addCaptionLines = async (t: WorkspaceTx): Promise<number> => {
+          if (deps.captionCompleteness !== true) return 0;
+          const { participants } = await loadSpeakerEvidence(t, meetingId);
+          return addMissingCaptionLines(t, meetingId, participantRowsByExternalId(participants));
+        };
         const existing = await tx
           .selectFrom('transcriptSegments as s')
           .leftJoin('speakerClusters as c', 'c.id', 's.speakerClusterId')
@@ -248,6 +264,7 @@ export function retranscribeTask(deps: {
             's.endMs',
             's.text',
             's.flags',
+            'c.providerLabel',
             'c.participantId',
           ])
           .where('s.meetingId', '=', meetingId)
@@ -270,9 +287,11 @@ export function retranscribeTask(deps: {
           );
           if (covered * 2 > s.endMs - s.startMs) s.flags = ['echo'];
         }
-        // A successful call may return only part of the lane's speech. Preserve the whole
-        // existing lane so its segments, citations and speaker clusters stay consistent.
+        // A successful call may return only part of the lane's speech. The microphone lane is
+        // kept whole when any of its speech is not covered; the remote lane is planned line by
+        // line below (docs/TRANSCRIPTION_SCALE_PLAN.md step 3).
         let lanes = reread.filter((lane) => {
+          if (lane === 'them') return true;
           const before = timed.filter(
             (s) => s.lane === lane && !(s.flags ?? []).includes('echo') && hasSpeech(s.text),
           );
@@ -281,69 +300,103 @@ export function retranscribeTask(deps: {
         });
         const remote = timed.filter((s) => s.lane === 'them');
         const remoteBatch = candidates.filter((s) => s.lane === 'them');
-        const carried = carryNames(
-          remote.map((s) => ({ ...s, person: s.participantId ?? undefined })),
-          remoteBatch,
-        );
-        if (lanes.includes('them') && remote.some((s) => s.participantId !== null)) {
+        let carried = new Map<string, string>();
+        let keptRemote = new Set<string>();
+        let remoteFresh = remoteBatch;
+        const reasons = { coverage: 0, voices: 0, names: 0 };
+        if (lanes.includes('them')) {
           const { participants, signals } = await loadSpeakerEvidence(tx, meetingId);
-          const turns = speakerTurns(signals);
-          // A name that today's marks support on its own line is automatic and is derived again
-          // for the new lines. Any other name may be a manual edit (rows carry no provenance), so
-          // it must transfer to the new lines and back, and no current mark may contradict it.
-          const protectedLines = remote.filter((s) => {
-            if (s.participantId === null) return false;
-            const evidence = lineEvidence(s, turns);
-            return typeof evidence !== 'object' || evidence.person !== s.participantId;
-          });
-          const back = carryNames(
-            remoteBatch.map((s) => ({ ...s, person: carried.get(s.id) })),
-            protectedLines,
+          const plan = planRemoteReplacement(
+            remote,
+            remoteBatch,
+            speakerTurns(signals),
+            new Set(participants.filter((p) => p.isSelf).map((p) => p.id)),
           );
-          const contradicts = remoteBatch.some((s) => {
-            const person = carried.get(s.id);
-            if (person === undefined || !protectedLines.some((p) => overlaps(p, s))) return false;
-            const evidence = lineEvidence(s, turns);
-            return (
-              evidence !== 'none' && (typeof evidence !== 'object' || evidence.person !== person)
-            );
-          });
-          const self = new Set(participants.filter((p) => p.isSelf).map((p) => p.id));
-          if (
-            contradicts ||
-            protectedLines.some(
-              (s) =>
-                back.get(s.id) !== s.participantId ||
-                (s.participantId !== null && self.has(s.participantId)),
-            )
-          ) {
+          const replacesSomething =
+            plan !== null && (plan.fresh.length > 0 || remote.some((s) => !plan.keep.has(s.id)));
+          if (plan === null || !replacesSomething) {
             lanes = lanes.filter((lane) => lane !== 'them');
+          } else {
+            carried = plan.carried;
+            keptRemote = plan.keep;
+            remoteFresh = plan.fresh;
+            Object.assign(reasons, plan.reasons);
           }
         }
-        const live = timed.filter((s) => lanes.includes(s.lane));
-        const fresh = candidates.filter((s) => lanes.includes(s.lane));
-        const spoken = (texts: { text: string; echo: boolean }[]) =>
-          texts.filter((t) => !t.echo).map((t) => t.text);
+        const freshIds = new Set(remoteFresh.map((s) => s.id));
+        let live = timed.filter((s) => lanes.includes(s.lane) && !keptRemote.has(s.id));
+        let fresh = candidates.filter(
+          (s) => lanes.includes(s.lane) && (s.lane !== 'them' || freshIds.has(s.id)),
+        );
+        const spoken = (texts: { text: string; echo: boolean; startMs: number }[]) =>
+          texts
+            .filter((t) => !t.echo)
+            .sort((a, b) => a.startMs - b.startMs)
+            .map((t) => t.text);
+        const asText = (s: { text: string; flags?: string[] | null; startMs: number }) => ({
+          text: s.text,
+          echo: (s.flags ?? []).includes('echo'),
+          startMs: s.startMs,
+        });
+        // Measured over the whole re-read lanes: lines kept live count on both sides.
+        const keptLive = timed.filter((s) => keptRemote.has(s.id) && lanes.includes(s.lane));
         const change = transcriptChange(
-          spoken(live.map((s) => ({ text: s.text, echo: (s.flags ?? []).includes('echo') }))),
-          spoken(fresh.map((s) => ({ text: s.text, echo: s.flags.includes('echo') }))),
+          spoken(timed.filter((s) => lanes.includes(s.lane)).map(asText)),
+          spoken([...keptLive, ...fresh].map(asText)),
         );
 
-        if (change < MATERIAL_CHANGE) {
+        // A second voice can be the only correction. Keep the microphone lane intact when
+        // the batch pass recovers distinct turns within the same live text.
+        const recoveredTurns =
+          change < MATERIAL_CHANGE &&
+          lanes.includes('them') &&
+          remote.some((old) => {
+            if (old.participantId !== null) return false;
+            const pieces = remoteBatch.filter((s) => overlaps(s, old));
+            if (
+              pieces.length < 2 ||
+              pieces.some((s) => !s.cluster || s.startMs < old.startMs || s.endMs > old.endMs)
+            )
+              return false;
+            return (
+              new Set(pieces.map((s) => s.cluster)).size > 1 &&
+              transcriptChange(
+                [old.text],
+                pieces.map((s) => s.text),
+              ) === 0
+            );
+          });
+        if (recoveredTurns) {
+          lanes = ['them'];
+          live = remote.filter((s) => !keptRemote.has(s.id));
+          fresh = remoteBatch.filter((s) => freshIds.has(s.id));
+        } else if (change < MATERIAL_CHANGE) {
           // Align this pass's diarization to retained rows using the same coverage and
           // conflict rules as names. The temporary voices never replace live cluster IDs.
           const voices = carryNames(
             remoteBatch.map((s) => ({ ...s, person: s.cluster })),
             remote,
           );
+          const named = lanes.includes('them')
+            ? await applySpeakerNames(tx, meetingId, undefined, voices)
+            : 0;
+          const captionLines = await addCaptionLines(tx);
+          // Lines added from captions change what the notes can cite: rewrite them.
+          if (captionLines > 0) {
+            await enqueue(
+              tx,
+              summarizeJob,
+              { workspaceId, meetingId, reason: 'batch' },
+              { jobKey: summarizeJobKey(meetingId, 'batch') },
+            );
+          }
           return {
             replaced: false,
             change,
-            named: lanes.includes('them')
-              ? await applySpeakerNames(tx, meetingId, undefined, voices)
-              : 0,
+            named,
             laneCount: lanes.length,
             segmentCount: fresh.length,
+            captionLines,
           };
         }
 
@@ -424,6 +477,7 @@ export function retranscribeTask(deps: {
           )
           .execute();
         const count = lanes.includes('them') ? await applySpeakerNames(tx, meetingId, carried) : 0;
+        const captionLines = await addCaptionLines(tx);
         await enqueue(
           tx,
           summarizeJob,
@@ -436,6 +490,9 @@ export function retranscribeTask(deps: {
           named: count,
           laneCount: lanes.length,
           segmentCount: fresh.length,
+          reasons,
+          keptCount: keptRemote.size,
+          captionLines,
         };
       });
       if (outcome === null) return;
@@ -447,6 +504,15 @@ export function retranscribeTask(deps: {
         laneCount: outcome.laneCount,
         segmentCount: outcome.segmentCount,
         namedCount: outcome.named,
+        captionLineCount: outcome.captionLines,
+        ...(outcome.reasons !== undefined
+          ? {
+              keptCount: outcome.keptCount,
+              keptForCoverageCount: outcome.reasons.coverage,
+              keptForVoicesCount: outcome.reasons.voices,
+              keptForNameCount: outcome.reasons.names,
+            }
+          : {}),
       });
     },
     { maxAttempts: retranscribeJob.maxAttempts },

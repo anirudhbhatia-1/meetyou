@@ -11,10 +11,13 @@ import {
 import { deepgramLanguage } from './stt/deepgram-language.ts';
 import {
   deepgramStreamUrl,
+  ENDPOINTING_MS,
+  isUtteranceEnd,
   KeytermUpdates,
   keytermsWithinBudget,
   MAX_KEYTERMS,
   parseDeepgramMessage,
+  UTTERANCE_END_MS,
 } from './stt/deepgram-streaming.ts';
 
 describe('parseDeepgramMessage', () => {
@@ -43,6 +46,34 @@ describe('parseDeepgramMessage', () => {
     expect(parseDeepgramMessage('{"type":"Metadata"}')).toBeNull();
     expect(parseDeepgramMessage('not json')).toBeNull();
   });
+
+  it('says whether a final closes the utterance, and only for finals', () => {
+    const results = (isFinal: boolean, speechFinal?: boolean) =>
+      parseDeepgramMessage(
+        JSON.stringify({
+          type: 'Results',
+          is_final: isFinal,
+          ...(speechFinal === undefined ? {} : { speech_final: speechFinal }),
+          start: 0,
+          duration: 1,
+          channel: { alternatives: [{ transcript: 'haan theek hai', words: [] }] },
+        }),
+      );
+    expect(results(true, false)).toMatchObject({ final: true, speechFinal: false });
+    expect(results(true, true)).toMatchObject({ final: true, speechFinal: true });
+    expect(results(true)).toMatchObject({ final: true, speechFinal: false });
+    expect(results(false, true)).not.toHaveProperty('speechFinal');
+  });
+
+  it('recognizes UtteranceEnd (docs/utterance-end) and never parses it as speech', () => {
+    const end = JSON.stringify({ channel: [0, 1], last_word_end: 2.395, type: 'UtteranceEnd' });
+    expect(isUtteranceEnd(end)).toBe(true);
+    expect(parseDeepgramMessage(end)).toBeNull();
+    // Already finalized before the gap: the docs say to ignore it.
+    expect(isUtteranceEnd(JSON.stringify({ type: 'UtteranceEnd', last_word_end: -1 }))).toBe(false);
+    expect(isUtteranceEnd('{"type":"Results"}')).toBe(false);
+    expect(isUtteranceEnd('not json')).toBe(false);
+  });
 });
 
 describe('deepgramStreamUrl', () => {
@@ -67,6 +98,16 @@ describe('deepgramStreamUrl', () => {
     expect(url.searchParams.get('model')).toBe('nova-3');
     expect(url.searchParams.has('encoding')).toBe(false);
     expect(new URL(deepgramStreamUrl('pcm16')).searchParams.get('encoding')).toBe('linear16');
+  });
+
+  it('ends finals at a conversational pause and reports utterance ends (scale plan step 1)', () => {
+    const url = new URL(deepgramStreamUrl('ogg_opus', true));
+    expect(url.searchParams.get('endpointing')).toBe(String(ENDPOINTING_MS));
+    expect(ENDPOINTING_MS).toBeGreaterThanOrEqual(300);
+    expect(url.searchParams.get('utterance_end_ms')).toBe(String(UTTERANCE_END_MS));
+    expect(UTTERANCE_END_MS).toBeGreaterThanOrEqual(1_000);
+    // UtteranceEnd needs interim results (docs/utterance-end).
+    expect(url.searchParams.get('interim_results')).toBe('true');
   });
 });
 

@@ -346,6 +346,10 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
       recorder?.noteParticipants(parsed.participants, parsed.at);
       sendResponse({ ok: true });
       return false;
+    case 'capture.caption':
+      recorder?.noteCaption(parsed.participantId, parsed.text, parsed.at);
+      sendResponse({ ok: true });
+      return false;
     case 'capture.resume':
       recorder?.resume();
       sendResponse({ ok: true });

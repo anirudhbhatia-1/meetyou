@@ -52,7 +52,9 @@ export interface SessionSink {
 /** Meet adapter signals, Meet's IDs for this call (ARCHITECTURE §4 capture events). */
 export type SpeakerSignal =
   | { kind: 'joined'; externalId: string; displayName: string; atMs: number }
-  | { kind: 'active'; externalId: string; atMs: number };
+  | { kind: 'active'; externalId: string; atMs: number }
+  /** A finished Meet caption line (ADR-0015): user content, stored, never logged. */
+  | { kind: 'caption'; externalId: string | null; atMs: number; text: string };
 
 /** Local dev without a database: next to the audio in the chunk store. */
 export class FileSink implements SessionSink {
@@ -216,6 +218,22 @@ export class DbSink implements SessionSink {
               .doUpdateSet({ displayName: signal.displayName })
               .where('participants.source', '=', 'dom'),
           )
+          .execute();
+        return;
+      }
+      if (signal.kind === 'caption') {
+        await tx
+          .insertInto('captionSignals')
+          .values({
+            id: `cap_${newUlid()}`,
+            workspaceId: target.workspaceId,
+            meetingId: target.meetingId,
+            externalId: signal.externalId,
+            atMs: signal.atMs,
+            text: signal.text,
+          })
+          // The same line resent after a reconnect (unique per meeting, speaker and time).
+          .onConflict((oc) => oc.doNothing())
           .execute();
         return;
       }

@@ -16,38 +16,72 @@ export interface TimedSegment {
 const overlap = (a: { startMs: number; endMs: number }, b: { startMs: number; endMs: number }) =>
   Math.max(0, Math.min(a.endMs, b.endMs) - Math.max(a.startMs, b.startMs));
 
-type SpeechRange = Pick<TimedSegment, 'startMs' | 'endMs'> & { text: string };
+type SpeechRange = Pick<TimedSegment, 'startMs' | 'endMs'> & {
+  text: string;
+  words?: readonly { startMs: number; endMs: number; text: string }[];
+};
 
 /** Allow for STT timestamp drift while requiring most of each spoken segment to survive. */
 const MIN_SPEECH_COVERAGE = 0.8;
+
+/**
+ * The whole-lane veto of `0495802`: a result with no words, or with under half of a substantial
+ * lane's words, is a partial transcription. A correction can merge words or drop fillers, so only
+ * substantial loss counts.
+ */
+export function keepsMostWords(
+  previous: readonly Pick<SpeechRange, 'text'>[],
+  next: readonly Pick<SpeechRange, 'text'>[],
+): boolean {
+  const previousWordCount = words(previous.map((s) => s.text)).length;
+  const nextWordCount = words(next.map((s) => s.text)).length;
+  if (nextWordCount === 0) return false;
+  return !(previousWordCount >= 8 && nextWordCount * 2 < previousWordCount);
+}
 
 export function coversSpeech(
   previous: readonly SpeechRange[],
   next: readonly SpeechRange[],
 ): boolean {
-  const previousWordCount = words(previous.map((s) => s.text)).length;
-  const nextWordCount = words(next.map((s) => s.text)).length;
-  if (nextWordCount === 0) return false;
-  // Only reject substantial word loss here, since a correction can merge words or remove fillers.
-  if (previousWordCount >= 8 && nextWordCount * 2 < previousWordCount) return false;
+  if (!keepsMostWords(previous, next)) return false;
 
-  const ranges = [...next].sort((a, b) => a.startMs - b.startMs);
+  const ranges = next
+    .map((s) => ({ ...s, wordCount: words([s.text]).length }))
+    .sort((a, b) => a.startMs - b.startMs);
   return previous.every((old) => {
     const duration = old.endMs - old.startMs;
     if (duration === 0) {
       return ranges.some((range) => range.startMs <= old.startMs && range.endMs >= old.startMs);
     }
+    let overlappingWords = 0;
     let coveredMs = 0;
     let coveredThrough = old.startMs;
     for (const range of ranges) {
       if (range.startMs >= old.endMs) break;
+      if (range.endMs > old.startMs) {
+        overlappingWords += range.words?.length
+          ? range.words.reduce((count, word) => {
+              return (
+                count +
+                (word.endMs > old.startMs && word.startMs < old.endMs
+                  ? words([word.text]).length
+                  : 0)
+              );
+            }, 0)
+          : range.wordCount;
+      }
       const start = Math.max(coveredThrough, range.startMs);
       const end = Math.min(old.endMs, range.endMs);
       if (start >= end) continue;
       coveredMs += end - start;
       coveredThrough = end;
     }
-    return coveredMs >= duration * MIN_SPEECH_COVERAGE;
+    const previousWords = words([old.text]).length;
+    return (
+      coveredMs >= duration * MIN_SPEECH_COVERAGE &&
+      overlappingWords > 0 &&
+      (previousWords < 8 || overlappingWords * 2 >= previousWords)
+    );
   });
 }
 
@@ -99,7 +133,7 @@ const SIGNAL_LEAD_MS = 500;
  * A signal covers its speaker until their next signal if it comes within this time (they are still
  * talking, also over someone else); the last one of a turn for at most this long, or until someone
  * else's signal. Since 2026-12-04 the
- * extension repeats the signal every 2–3 s while someone keeps talking; older recordings have
+ * extension repeats the signal while someone keeps talking (every second since 2026-12-09); older recordings have
  * one signal per turn, so only the start of a long turn is covered. This was 15 s, which carried
  * one person's turn over the next person's reply when that reply had no signal of its own.
  */
@@ -134,6 +168,17 @@ type SpeakerTurn = TimeRange & Pick<SpeakerSignal, 'externalId'>;
 export type LineEvidence = { person: string; coveredMs: number } | 'mixed' | 'sparse' | 'none';
 
 const MIN_NAME_COVERAGE = 0.8;
+/** Lines longer than this may have one missed heartbeat inside without losing their name. */
+const LONG_LINE_MS = 6_000;
+const LONG_LINE_COVERAGE = 0.7;
+
+/**
+ * Share of a line one person's marks must cover to name it. A long line tolerates a missed
+ * heartbeat (scale plan step 2); a second person marked anywhere still makes it `mixed`.
+ */
+export function nameCoverageFor(durationMs: number): number {
+  return durationMs > LONG_LINE_MS ? LONG_LINE_COVERAGE : MIN_NAME_COVERAGE;
+}
 
 export function lineEvidence(line: TimeRange, turns: readonly SpeakerTurn[]): LineEvidence {
   const candidates = turns.filter((turn) => overlap(line, turn) > 0);
@@ -141,9 +186,8 @@ export function lineEvidence(line: TimeRange, turns: readonly SpeakerTurn[]): Li
   if (person === undefined) return 'none';
   if (candidates.some((turn) => turn.externalId !== person)) return 'mixed';
   const coveredMs = coveredDuration(line, candidates);
-  return coveredMs >= (line.endMs - line.startMs) * MIN_NAME_COVERAGE
-    ? { person, coveredMs }
-    : 'sparse';
+  const durationMs = line.endMs - line.startMs;
+  return coveredMs >= durationMs * nameCoverageFor(durationMs) ? { person, coveredMs } : 'sparse';
 }
 
 /** Measures union coverage so overlapping or duplicate evidence cannot inflate support. */
@@ -218,9 +262,134 @@ export function carryNames(
   return result;
 }
 
+/** A batch line may overlap a kept live line by this much (timestamp drift) and still be stored. */
+const KEEP_OVERLAP_TOLERANCE_MS = 250;
+
+export interface RemoteLiveLine extends TimeRange {
+  id: string;
+  text: string;
+  providerLabel: string | null;
+  participantId: string | null;
+}
+
+export interface RemoteBatchLine extends TimeRange {
+  id: string;
+  text: string;
+  words?: readonly { startMs: number; endMs: number; text: string }[];
+}
+
+export interface RemotePlan<B> {
+  /** Live lines that stay as they are (with their IDs, clusters and names). */
+  keep: Set<string>;
+  /** Batch lines to store: none of them overlaps a kept line beyond the drift tolerance. */
+  fresh: B[];
+  /** Names carried from live lines to batch lines (`carryNames`). */
+  carried: Map<string, string>;
+  reasons: { coverage: number; voices: number; names: number };
+}
+
+/**
+ * Which remote lines the batch pass may replace, line by line (docs/TRANSCRIPTION_SCALE_PLAN.md
+ * step 3). One cross-talk line the batch model heard worse used to keep the whole live lane for
+ * everyone. Now a live line is kept, and the batch lines over it are dropped, when:
+ * - the batch lines do not cover its speech (`coversSpeech`);
+ * - one batch line spans whole live lines of two known live voices (it would merge two people);
+ * - it carries a name today's marks do not explain (possibly the user's) that cannot move to the
+ *   batch lines and back, or that a current mark contradicts.
+ * Dropping batch lines can uncover a neighbour, so coverage is checked again until nothing
+ * changes. Returns null when the batch result lost most of the lane's words (whole-lane veto).
+ */
+export function planRemoteReplacement<B extends RemoteBatchLine>(
+  live: readonly RemoteLiveLine[],
+  batch: readonly B[],
+  turns: readonly SpeakerTurn[],
+  selfIds: ReadonlySet<string>,
+): RemotePlan<B> | null {
+  const spoken = live.filter((line) => hasSpeech(line.text));
+  if (!keepsMostWords(spoken, batch)) return null;
+  const keep = new Map<string, 'coverage' | 'voices' | 'names'>();
+  const mark = (id: string, reason: 'coverage' | 'voices' | 'names') => {
+    if (!keep.has(id)) keep.set(id, reason);
+  };
+
+  for (const candidate of batch) {
+    const inside = live.filter(
+      (old) =>
+        old.providerLabel !== null &&
+        old.endMs > old.startMs &&
+        old.startMs >= candidate.startMs &&
+        old.endMs <= candidate.endMs,
+    );
+    const voices = new Set(inside.map((old) => old.providerLabel?.split('~')[0]));
+    if (voices.size > 1) for (const old of inside) mark(old.id, 'voices');
+  }
+
+  const carried = carryNames(
+    live.map((line) => ({ ...line, person: line.participantId ?? undefined })),
+    batch,
+  );
+  // A name today's marks support on its own line is automatic and is derived again for the new
+  // lines. Any other name may be a manual edit (rows carry no provenance).
+  const protectedLines = live.filter((line) => {
+    if (line.participantId === null) return false;
+    const evidence = lineEvidence(line, turns);
+    return typeof evidence !== 'object' || evidence.person !== line.participantId;
+  });
+  if (protectedLines.length > 0) {
+    const back = carryNames(
+      batch.map((line) => ({ ...line, person: carried.get(line.id) })),
+      protectedLines,
+    );
+    for (const line of protectedLines) {
+      const person = line.participantId;
+      if (back.get(line.id) !== person || (person !== null && selfIds.has(person))) {
+        mark(line.id, 'names');
+      }
+    }
+    for (const line of batch) {
+      const person = carried.get(line.id);
+      if (person === undefined) continue;
+      const evidence = lineEvidence(line, turns);
+      if (evidence === 'none' || (typeof evidence === 'object' && evidence.person === person)) {
+        continue;
+      }
+      for (const old of protectedLines) if (overlap(old, line) > 0) mark(old.id, 'names');
+    }
+  }
+
+  const byId = new Map(live.map((line) => [line.id, line]));
+  const freshFor = (): B[] => {
+    const kept = [...keep.keys()].map((id) => byId.get(id)).filter((line) => line !== undefined);
+    return batch.filter(
+      (line) =>
+        !kept.some(
+          (old) =>
+            overlap(old, line) >
+            Math.min(KEEP_OVERLAP_TOLERANCE_MS, (line.endMs - line.startMs) / 2),
+        ),
+    );
+  };
+  for (let changed = true; changed;) {
+    changed = false;
+    const fresh = freshFor();
+    for (const line of spoken) {
+      if (keep.has(line.id) || coversSpeech([line], fresh)) continue;
+      mark(line.id, 'coverage');
+      changed = true;
+    }
+  }
+  const fresh = freshFor();
+
+  const reasons = { coverage: 0, voices: 0, names: 0 };
+  for (const reason of keep.values()) reasons[reason] += 1;
+  return { keep: new Set(keep.keys()), fresh, carried, reasons };
+}
+
 const VOICE_MIN_NAMED_MS = 3_000;
 const VOICE_MIN_NAMED_LINES = 2;
 const VOICE_SHARE = 0.9;
+/** A learned voice names only unmarked lines shorter than this (interjections). */
+const MIN_LEARNED_LINE_MS = 2_500;
 
 export interface SpeakerLine extends TimeRange {
   id: string;
@@ -245,12 +414,21 @@ export function attributeLines(
   const turns = speakerTurns(signals);
   const evaluated = lines.map((line) => ({ line, evidence: lineEvidence(line, turns) }));
   const named = new Map<string, { lines: number; ms: Map<string, number> }>();
+  // A voice with any line marked for two people, or kept as someone the marks contradict, may
+  // hold two people (diarization merges similar voices): it is never learned (scale plan step 4).
+  const contested = new Set<string>();
   for (const { line, evidence } of evaluated) {
+    if (line.voice === undefined || !trustVoice(line.voice)) continue;
+    if (
+      evidence === 'mixed' ||
+      (typeof evidence === 'object' && line.known !== undefined && line.known !== evidence.person)
+    ) {
+      contested.add(line.voice);
+    }
+    // Only direct marks teach a voice; a kept name counts when the marks agree with it.
     if (
       typeof evidence !== 'object' ||
-      (line.known !== undefined && line.known !== evidence.person) ||
-      line.voice === undefined ||
-      !trustVoice(line.voice)
+      (line.known !== undefined && line.known !== evidence.person)
     ) {
       continue;
     }
@@ -264,6 +442,8 @@ export function attributeLines(
     const total = [...votes.ms.values()].reduce((a, b) => a + b, 0);
     const dominant = [...votes.ms].find(([, ms]) => ms >= VOICE_SHARE * total);
     if (
+      !contested.has(voice) &&
+      votes.ms.size === 1 &&
       dominant !== undefined &&
       votes.lines >= VOICE_MIN_NAMED_LINES &&
       total >= VOICE_MIN_NAMED_MS
@@ -277,7 +457,11 @@ export function attributeLines(
     const learned = line.voice === undefined ? undefined : voiceOf.get(line.voice);
     let person = line.known;
     if (person === undefined && typeof evidence === 'object') person = evidence.person;
-    if (person === undefined && evidence === 'none') person = line.carried ?? learned;
+    if (person === undefined && evidence === 'none') {
+      // A long unmarked turn is more likely someone off screen than the voice's interjection.
+      const short = line.endMs - line.startMs < MIN_LEARNED_LINE_MS;
+      person = line.carried ?? (short ? learned : undefined);
+    }
     if (person !== undefined) result.set(line.id, person);
   }
   return result;

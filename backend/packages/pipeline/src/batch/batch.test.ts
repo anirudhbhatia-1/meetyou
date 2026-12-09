@@ -56,6 +56,33 @@ describe('joinLaneAudio', () => {
 });
 
 describe('toSegments', () => {
+  it('keeps each remote speaker’s words when the provider groups several turns together', () => {
+    const batch = [
+      {
+        text: 'Ready? Yes. Great.',
+        startMs: 0,
+        endMs: 900,
+        speaker: 0,
+        words: ['Ready?', 'Yes.', 'Great.'].map((text, i) => ({
+          text,
+          startMs: i * 300,
+          endMs: (i + 1) * 300,
+          speaker: i % 2,
+        })),
+      },
+    ];
+    const time = new TimeMap([]);
+    const them = toSegments('ws', 'mtg', 'them', batch, time);
+    expect(them.map((s) => [s.text, s.startMs, s.endMs])).toEqual([
+      ['Ready?', 0, 300],
+      ['Yes.', 300, 600],
+      ['Great.', 600, 900],
+    ]);
+    expect(them[0]?.cluster).toBeDefined();
+    expect(them[0]?.cluster).toBe(them[2]?.cluster);
+    expect(them[1]?.cluster).toMatch(/_spk_2$/);
+    expect(toSegments('ws', 'mtg', 'me', batch, time)).toMatchObject([{ text: batch[0]?.text }]);
+  });
   it('splits an utterance that runs across a pause in the recording', () => {
     // File 0–2 s is session 1–3 s; file 2–4 s is session 33–35 s (a 30 s pause between).
     const time = new TimeMap([
@@ -416,6 +443,123 @@ describe('meeting.retranscribe', () => {
     expect(jobs.rows).toHaveLength(1);
   });
 
+  it('stores nine distinct remote voices, a returning speaker and the local microphone', async () => {
+    const bucket = new MemoryBucket();
+    const { meetingId, live } = await finished(bucket);
+    const turns = Array.from({ length: 10 }, (_, i) => ({
+      speaker: i % 9,
+      text: `Update number ${i} is ready.`,
+      startMs: i * 900,
+      endMs: (i + 1) * 900,
+    }));
+    await env.db.inWorkspace(workspaceId, async (tx) => {
+      await tx.deleteFrom('speakerSignals').where('meetingId', '=', meetingId).execute();
+      await tx
+        .insertInto('participants')
+        .values(
+          turns.slice(0, 9).map((t) => ({
+            id: `prt_${newUlid()}`,
+            workspaceId,
+            meetingId,
+            displayName: `Guest ${t.speaker}`,
+            source: 'dom' as const,
+            externalId: `guest-${t.speaker}`,
+          })),
+        )
+        .execute();
+      await tx
+        .insertInto('speakerSignals')
+        .values(
+          turns.map((t) => ({
+            id: `sps_${newUlid()}`,
+            workspaceId,
+            meetingId,
+            externalId: `guest-${t.speaker}`,
+            atMs: t.startMs + 500,
+          })),
+        )
+        .execute();
+    });
+    const words = turns.flatMap((turn) =>
+      turn.text.split(' ').map((text, i) => ({
+        speaker: turn.speaker,
+        text,
+        startMs: turn.startMs + i * 150,
+        endMs: turn.startMs + (i + 1) * 150,
+      })),
+    );
+    await retranscribeTask({
+      db: env.db,
+      bucket,
+      stt: stt({
+        them: [{ startMs: 0, endMs: 9000, text: turns.map((t) => t.text).join(' '), words }],
+        me: [],
+      }),
+    }).handle({ workspaceId, meetingId }, helpers);
+    const after = await state(meetingId);
+    const remote = after.segments.filter((s) => s.lane === 'them');
+    expect(remote.map((s) => s.text)).toEqual(turns.map((t) => t.text));
+    expect(
+      remote.map((s) => after.clusters.find((c) => c.id === s.speakerClusterId)?.displayName),
+    ).toEqual(turns.map((t) => `Guest ${t.speaker}`));
+    expect(new Set(remote.map((s) => s.speakerClusterId)).size).toBe(9);
+    expect(remote[0]?.speakerClusterId).toBe(remote.at(-1)?.speakerClusterId);
+    expect(after.segments.find((s) => s.lane === 'me')).toMatchObject({
+      id: live[1]?.id,
+      text: live[1]?.text,
+    });
+  });
+
+  it('retains all nine live remote voices if the batch response collapses them into one turn', async () => {
+    const bucket = new MemoryBucket();
+    const { meetingId, live } = await finished(bucket);
+    const first = live[0];
+    if (!first) throw new Error('missing fixture');
+    const extra = Array.from({ length: 8 }, (_, i) => ({
+      ...first,
+      id: `seg_${newUlid()}`,
+      speakerClusterId: `spk_${i + 2}`,
+      startMs: 4000 + i * 600,
+      endMs: 4500 + i * 600,
+      text: `My update number ${i}`,
+      rawText: `My update number ${i}`,
+    }));
+    await env.db.inWorkspace(workspaceId, (tx) =>
+      storeSegments(tx, extra, () => `spc_${newUlid()}`),
+    );
+    const text =
+      [first, ...extra].map((s) => s.text).join(' ') +
+      ' with corrections to all of those estimates and dates';
+    await retranscribeTask({
+      db: env.db,
+      bucket,
+      stt: stt({ them: [{ startMs: 0, endMs: 9500, text, speaker: 0, words: [] }], me: [] }),
+    }).handle({ workspaceId, meetingId }, helpers);
+    const after = await state(meetingId);
+    expect(after.segments.filter((s) => s.lane === 'them').map((s) => s.id)).toEqual(
+      [first, ...extra].map((s) => s.id),
+    );
+  });
+
+  it('stores recovered remote speaker turns even when every word stayed the same', async () => {
+    const bucket = new MemoryBucket();
+    const { meetingId, live } = await finished(bucket);
+    const text = 'razor pay ka payment flow mein do bug hain';
+    const words = text
+      .split(' ')
+      .map((text, i) => ({ text, startMs: i * 440, endMs: (i + 1) * 440, speaker: i < 5 ? 0 : 1 }));
+    await retranscribeTask({
+      db: env.db,
+      bucket,
+      stt: stt({ them: [{ startMs: 0, endMs: 4000, text, speaker: 0, words }], me: [] }),
+    }).handle({ workspaceId, meetingId }, helpers);
+    const after = await state(meetingId);
+    const remote = after.segments.filter((s) => s.lane === 'them');
+    expect(remote.map((s) => s.text)).toEqual(['razor pay ka payment flow', 'mein do bug hain']);
+    expect(new Set(remote.map((s) => s.speakerClusterId)).size).toBe(2);
+    expect(after.segments.find((s) => s.lane === 'me')?.id).toBe(live[1]?.id);
+  });
+
   it('keeps the live segments when the words barely changed, but still names the speakers', async () => {
     const bucket = new MemoryBucket();
     const { meetingId, live } = await finished(bucket);
@@ -560,7 +704,7 @@ describe('meeting.retranscribe', () => {
   async function addRemoteLine(
     meetingId: string,
     live: Segment[],
-    line: { startMs: number; endMs: number; text: string },
+    line: { startMs: number; endMs: number; text: string; speakerClusterId?: string },
   ): Promise<string> {
     const first = live[0];
     if (first === undefined) throw new Error('fixture has no live segments');
@@ -695,6 +839,164 @@ describe('meeting.retranscribe', () => {
       ['batch', 'Razorpay ke payment flow mein do bugs hain.', 'Neha Kapoor'],
       ['batch', 'Theek hai, main dekh leta hoon.', 'Arjun (dial-in)'],
     ]);
+  });
+
+  it('replaces remote lines one by one, keeping a missed line and a protected manual name', async () => {
+    const bucket = new MemoryBucket();
+    const { meetingId, live } = await finished(bucket);
+    const first = live[0]?.id ?? '';
+    // Five remote lines. Neha's marks cover 0–6 s. The third line carries a name the user typed
+    // that her marks half-cover (so they contradict it); nothing in the batch result covers the
+    // fourth.
+    const second = await addRemoteLine(meetingId, live, {
+      startMs: 4_200,
+      endMs: 5_200,
+      text: 'dusra point yeh hai',
+    });
+    const third = await addRemoteLine(meetingId, live, {
+      startMs: 5_400,
+      endMs: 6_600,
+      text: 'main check karta hoon',
+      speakerClusterId: 'spk_3',
+    });
+    const fourth = await addRemoteLine(meetingId, live, {
+      startMs: 6_800,
+      endMs: 7_800,
+      text: 'aur ek baat bhi',
+      speakerClusterId: 'spk_4',
+    });
+    const fifth = await addRemoteLine(meetingId, live, {
+      startMs: 8_000,
+      endMs: 9_500,
+      text: 'theek hai phir milte',
+      speakerClusterId: 'spk_5',
+    });
+    await env.db.inWorkspace(workspaceId, async (tx) => {
+      await nameLiveClusters(tx, meetingId);
+      const person = await tx
+        .insertInto('participants')
+        .values({
+          id: `prt_${newUlid()}`,
+          workspaceId,
+          meetingId,
+          displayName: 'Arjun (typed)',
+          source: 'user_edit',
+        })
+        .returning('id')
+        .executeTakeFirstOrThrow();
+      const row = await tx
+        .selectFrom('transcriptSegments')
+        .select('speakerClusterId')
+        .where('id', '=', third)
+        .executeTakeFirstOrThrow();
+      await tx
+        .updateTable('speakerClusters')
+        .set({ participantId: person.id })
+        .where('id', '=', row.speakerClusterId ?? '')
+        .execute();
+      // The saved question cites a line that will be replaced and one that will stay.
+      await tx
+        .updateTable('meetingQuestions')
+        .set({ segmentIds: [first, third] })
+        .where('meetingId', '=', meetingId)
+        .execute();
+    });
+
+    await retranscribeTask({
+      db: env.db,
+      bucket,
+      stt: stt({
+        them: [
+          ['Razorpay ke payment flow mein do bugs hain.', 0, 4_100, 0],
+          ['Dusra point yeh hai.', 4_200, 5_200, 0],
+          ['Main check karta hoon.', 5_400, 6_600, 1],
+          ['Theek hai, phir milte hain.', 8_000, 9_500, 2],
+        ].map(([text, startMs, endMs, speaker]) => ({
+          text: text as string,
+          startMs: startMs as number,
+          endMs: endMs as number,
+          speaker: speaker as number,
+          words: [],
+        })),
+        me: [sameMe],
+      }),
+    }).handle({ workspaceId, meetingId }, helpers);
+
+    const after = await state(meetingId);
+    expect(await remoteNames(meetingId)).toEqual([
+      ['batch', 'Razorpay ke payment flow mein do bugs hain.', 'Neha Kapoor'],
+      ['batch', 'Dusra point yeh hai.', 'Neha Kapoor'],
+      ['live', 'main check karta hoon', 'Arjun (typed)'],
+      ['live', 'aur ek baat bhi', null],
+      ['batch', 'Theek hai, phir milte hain.', null],
+    ]);
+    const ids = after.segments.map((seg) => seg.id);
+    expect(ids).toContain(third);
+    expect(ids).toContain(fourth);
+    expect(ids).not.toContain(first);
+    expect(ids).not.toContain(second);
+    expect(ids).not.toContain(fifth);
+    // References resolve: the replaced line maps to its batch line, the kept one is unchanged.
+    const firstBatch = after.segments.find((seg) => seg.text.startsWith('Razorpay'))?.id;
+    expect(after.question.segmentIds).toEqual([firstBatch, third]);
+    for (const c of after.citations) expect(ids).toContain(c.segmentId);
+    const jobs = await env.pool.query(`select 1 from graphile_worker.jobs where key = $1`, [
+      `meeting.summarize:${meetingId}:batch`,
+    ]);
+    expect(jobs.rows).toHaveLength(1);
+  });
+
+  it('adds a caption line the audio lost, only when switched on, once (ADR-0015)', async () => {
+    const bucket = new MemoryBucket();
+    const { meetingId } = await finished(bucket);
+    await env.db.inWorkspace(workspaceId, (tx) =>
+      tx
+        .insertInto('captionSignals')
+        .values({
+          id: `cap_${newUlid()}`,
+          workspaceId,
+          meetingId,
+          externalId: 'meet-neha',
+          atMs: 2_000,
+          // Said over the remote line; the mixed track kept only the other voice.
+          text: 'refund wala bug bhi dekhna padega',
+        })
+        .execute(),
+    );
+    const same = {
+      them: [
+        {
+          startMs: 0,
+          endMs: 4_000,
+          speaker: 0,
+          text: 'razor pay ka payment flow mein do bug hain',
+          words: [],
+        },
+      ],
+      me: [sameMe],
+    };
+    const captionRows = async () =>
+      (await state(meetingId)).segments.filter((seg) => seg.source === 'caption');
+
+    await retranscribeTask({ db: env.db, bucket, stt: stt(same) }).handle(
+      { workspaceId, meetingId },
+      helpers,
+    );
+    expect(await captionRows()).toEqual([]);
+
+    const job = retranscribeTask({ db: env.db, bucket, stt: stt(same), captionCompleteness: true });
+    await job.handle({ workspaceId, meetingId }, helpers);
+    expect(await remoteNames(meetingId)).toContainEqual([
+      'caption',
+      'refund wala bug bhi dekhna padega',
+      'Neha Kapoor',
+    ]);
+    await job.handle({ workspaceId, meetingId }, helpers);
+    expect(await captionRows()).toHaveLength(1);
+    const jobs = await env.pool.query(`select 1 from graphile_worker.jobs where key = $1`, [
+      `meeting.summarize:${meetingId}:batch`,
+    ]);
+    expect(jobs.rows).toHaveLength(1);
   });
 
   it('a repeated job keeps an earlier split and a later rename as they are', async () => {

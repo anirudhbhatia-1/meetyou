@@ -27,7 +27,8 @@ export const Segment = z
     text: z.string(),
     rawText: z.string(),
     language: LanguageTag,
-    source: z.enum(['live', 'batch']),
+    // `caption`: added from Meet captions where the audio lost the words (ADR-0015).
+    source: z.enum(['live', 'batch', 'caption']),
     words: z.array(Word).optional(),
     flags: z.array(z.enum(['echo', 'low_confidence'])).default([]),
   })

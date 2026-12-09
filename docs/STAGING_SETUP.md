@@ -737,6 +737,49 @@ notes.
    writing), `audio_assets` rows have a `delete_after`, Settings → Download all my data gives a
    zip, and with step 2 the log line `batch.done` appears (`status` `replaced` or `kept`).
 
+### 9.6 Speaker marks and segment shape (2026-12-09)
+
+Names in calls depend on Meet's "who is talking" marks; when Google changes its page they stop and
+every remote line stays "Speaker N" ([remaining plan, part A](TRANSCRIPTION_REMAINING_PLAN.md)).
+Two signals show it, both IDs and counts only:
+
+1. **Extension event** (`speaker_marks_missing`, sent once per recording when two or more people
+   were on screen for a minute and no one was ever marked). In the Supabase SQL editor:
+   ```sql
+   select date_trunc('day', created_at) as day, count(*) as recordings,
+          avg((props->>'remoteTiles')::int) as avg_remote_tiles
+   from product_events
+   where name = 'speaker_marks_missing' and created_at > now() - interval '7 days'
+   group by 1 order by 1;
+   ```
+   Compare with `name = 'recording_started'` for the same days. Any steady share means the selectors
+   in `extension/src/adapters/meet/selectors.ts` (`speakingIndicator`) need checking in a live Meet.
+2. **Gateway log** at the end of each call: `stream.ended` carries `remoteSegmentCount`,
+   `speakerMarkCount` and `speakerNameCount`; `speakers.no_marks` is logged when 20 or more remote
+   lines had no mark at all.
+   ```bash
+   az containerapp logs show -g meetyou-staging-rg -n meetyou-staging-gateway --tail 300 --type console | grep -E 'speakers.no_marks|stream.ended'
+   ```
+3. **Segment shape** (whole sentences, not fragments; scale plan step 1): the smoke job's
+   `smoke.passed` line carries `segmentCount`, `medianSegmentMs` and `wordsPerSegmentCount`. Compare
+   runs across deploys in the job's console log:
+   ```bash
+   az containerapp job execution list -n meetyou-staging-smoke -g meetyou-staging-rg --query '[0:5].name' -o tsv
+   az containerapp job logs show -n meetyou-staging-smoke -g meetyou-staging-rg --execution <name> --container smoke --format text | grep smoke.passed
+   ```
+   Logs of a finished execution disappear with its replica, so read them soon after the deploy.
+4. **Meet captions (ADR-0015).** Migration 0013 adds `caption_signals` and the `caption` segment
+   source; the deploy applies it like the others. The worker adds caption lines only with
+   `CAPTION_COMPLETENESS=on` (leave it off until the UI marks such lines). The extension reads
+   captions only after `MEET_CAPTIONS_ENABLED` is turned on in `extension/src/adapters/meet/captions.ts`
+   following the live selector check.
+5. **Real-Postgres tests.** `TEST_PG_URL` points at the free Supabase project `zeno-test` (session
+   pooler connection string from its dashboard, kept in a git-ignored `.env.test.local`), never at
+   staging: each run creates and drops its own schema.
+   ```bash
+   set -a; source .env.test.local; set +a; pnpm --filter @meetyou/pipeline exec vitest run src/batch/rename-race.pg.test.ts
+   ```
+
 ## 10. Deploy order and checks
 
 First time:

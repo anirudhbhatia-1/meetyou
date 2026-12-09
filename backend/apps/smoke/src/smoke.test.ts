@@ -11,7 +11,7 @@ import { createQueueTestEnv } from '@meetyou/queue/testing';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { checkUsage, waitForDeletion } from './records.ts';
-import { pcmFrames, runSmoke } from './smoke.ts';
+import { pcmFrames, runSmoke, segmentShape } from './smoke.ts';
 
 const ORIGIN = 'chrome-extension://hjimcofnjnikbeepahmclaniopbnhbbe';
 
@@ -29,6 +29,24 @@ describe('pcm framing', () => {
  * stream token, gateway admission with the JWT, durable acks, segments in Postgres read back
  * through the API, then the meeting deleted. Only STT is scripted.
  */
+describe('segmentShape (remaining plan part E)', () => {
+  it('reports median length and words per line, never the text', () => {
+    expect(
+      segmentShape([
+        { startMs: 0, endMs: 1_000, text: 'one two' },
+        { startMs: 1_000, endMs: 4_000, text: 'three four five six' },
+        { startMs: 4_000, endMs: 6_000, text: 'seven' },
+        { text: 'no times' },
+      ]),
+    ).toEqual({ segmentCount: 3, medianSegmentMs: 2_000, wordsPerSegmentCount: 2.3 });
+    expect(segmentShape([])).toEqual({
+      segmentCount: 0,
+      medianSegmentMs: 0,
+      wordsPerSegmentCount: 0,
+    });
+  });
+});
+
 describe('smoke run end to end (local)', () => {
   let env: Awaited<ReturnType<typeof createQueueTestEnv>>;
   let gateway: ReturnType<typeof createGateway>;
@@ -130,6 +148,8 @@ describe('smoke run end to end (local)', () => {
     });
     expect(result).toMatchObject({ framesSent: 20, acked: true, deleted: true });
     expect(result.segments).toBeGreaterThan(0);
+    expect(result.segmentCount).toBe(result.segments);
+    expect(result.medianSegmentMs).toBeGreaterThan(0);
     // The worker deletes the meeting for good after the 10 s grace.
     await deleteDone;
     await worker.stop();

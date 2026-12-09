@@ -38,6 +38,7 @@ const worker = await runWorker({
   // LLM_PROVIDER / GEMINI_* (STAGING_SETUP §9.4); the free-key guard runs here (ADR-0001 §7).
   llm: createLlmProvider(process.env),
   batchStt,
+  captionCompleteness: env.CAPTION_COMPLETENESS === 'on',
   calendar: {
     google:
       env.GOOGLE_CLIENT_ID !== undefined && env.GOOGLE_CLIENT_SECRET !== undefined

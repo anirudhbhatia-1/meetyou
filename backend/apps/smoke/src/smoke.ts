@@ -30,7 +30,40 @@ export interface SmokeResult {
   framesSent: number;
   acked: boolean;
   segments: number;
+  /** Shape of the stored transcript (scale plan step 1: whole sentences, not fragments). */
+  segmentCount: number;
+  medianSegmentMs: number;
+  wordsPerSegmentCount: number;
   deleted: boolean;
+}
+
+/** Median line length and words per line of the read-back transcript; counts only, no text. */
+export function segmentShape(items: readonly unknown[]): {
+  segmentCount: number;
+  medianSegmentMs: number;
+  wordsPerSegmentCount: number;
+} {
+  const lines = items.flatMap((item) => {
+    if (typeof item !== 'object' || item === null) return [];
+    const { startMs, endMs, text } = item as Record<string, unknown>;
+    if (typeof startMs !== 'number' || typeof endMs !== 'number' || typeof text !== 'string') {
+      return [];
+    }
+    return [{ ms: Math.max(0, endMs - startMs), words: text.split(/\s+/).filter(Boolean).length }];
+  });
+  if (lines.length === 0) return { segmentCount: 0, medianSegmentMs: 0, wordsPerSegmentCount: 0 };
+  const sorted = lines.map((line) => line.ms).sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  const median =
+    sorted.length % 2 === 1
+      ? (sorted[mid] ?? 0)
+      : ((sorted[mid - 1] ?? 0) + (sorted[mid] ?? 0)) / 2;
+  const words = lines.reduce((sum, line) => sum + line.words, 0);
+  return {
+    segmentCount: lines.length,
+    medianSegmentMs: Math.round(median),
+    wordsPerSegmentCount: Math.round((words / lines.length) * 10) / 10,
+  };
 }
 
 const FRAME_MS = 100;
@@ -149,10 +182,15 @@ export async function runSmoke(options: SmokeOptions): Promise<SmokeResult> {
 
   // Finals are stored as STT returns them; poll the API until the transcript shows up.
   let segments = 0;
+  let shape = segmentShape([]);
   const until = Date.now() + (options.segmentTimeoutMs ?? 60_000);
   while (segments === 0) {
     const res = await api(options, 'GET', `/v1/meetings/${session.meetingId}/segments`);
-    if (res.ok) segments = ((await res.json()) as { items: unknown[] }).items.length;
+    if (res.ok) {
+      const items = ((await res.json()) as { items: unknown[] }).items;
+      segments = items.length;
+      shape = segmentShape(items);
+    }
     if (segments > 0) break;
     if (Date.now() > until) {
       await finish();
@@ -176,6 +214,7 @@ export async function runSmoke(options: SmokeOptions): Promise<SmokeResult> {
       framesSent: frames.length,
       acked: maxAck >= frames.length - 1,
       segments,
+      ...shape,
       deleted: del.status === 204,
     };
   }

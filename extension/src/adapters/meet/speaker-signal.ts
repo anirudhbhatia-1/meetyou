@@ -29,6 +29,9 @@ export interface ActiveSpeakerEvent {
   readonly at: number;
 }
 
+/** A continuing speaker is reported again this often. */
+export const DEFAULT_HEARTBEAT_MS = 1_000;
+
 export interface ActiveSpeakerObserverOptions {
   readonly throttleMs?: number;
   readonly silenceResetMs?: number;
@@ -256,7 +259,9 @@ export function observeActiveSpeakers(
 ): () => void {
   const throttleMs = options.throttleMs ?? 200;
   const silenceResetMs = options.silenceResetMs ?? 1500;
-  const heartbeatMs = options.heartbeatMs ?? 2000;
+  // Every second (was 2 s): a busy 10-tile Meet tab delays timers, and the naming steps drop a
+  // name once marks are a few seconds apart (docs/TRANSCRIPTION_SCALE_PLAN.md step 2).
+  const heartbeatMs = options.heartbeatMs ?? DEFAULT_HEARTBEAT_MS;
 
   /** Who is talking now: when their mark was last seen and last reported. */
   const talking = new Map<string, { seenAt: number; sentAt: number }>();

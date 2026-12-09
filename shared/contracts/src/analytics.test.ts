@@ -14,6 +14,25 @@ describe('product analytics events (PRD §19.6)', () => {
       ProductEvent.safeParse({ name: 'recording_stopped', at, props: { durationMs: 60_000 } })
         .success,
     ).toBe(true);
+    expect(
+      ProductEvent.safeParse({
+        name: 'speaker_marks_missing',
+        at,
+        props: { remoteTiles: 3, secondsInCall: 60 },
+      }).success,
+    ).toBe(true);
+  });
+
+  it('keeps names and IDs out of the missing-marks event', () => {
+    for (const props of [
+      { remoteTiles: 3, secondsInCall: 60, participantId: 'spaces/abc' },
+      { remoteTiles: 'Neha, Rohan', secondsInCall: 60 },
+      { remoteTiles: -1, secondsInCall: 60 },
+    ]) {
+      expect(ProductEvent.safeParse({ name: 'speaker_marks_missing', at, props }).success).toBe(
+        false,
+      );
+    }
   });
 
   it('rejects free text, extra fields and unknown events', () => {

@@ -1,0 +1,150 @@
+/**
+ * Meet live captions as a naming and completeness signal (ADR-0015, PRD FR-SPK-04). Captions are
+ * never the transcript (AGENTS §2): the recorder sends each settled caption line as
+ * `caption.observed` and the worker uses it to name speakers and, behind a flag, to add words the
+ * mixed audio track lost. Caption text and names are user content and never logged (AGENTS §7).
+ */
+import { CAPTION_SELECTORS, type SelectorDescriptor } from './selectors.ts';
+
+/**
+ * Off until the caption selectors are checked in a live call (TRANSCRIPTION_REMAINING_PLAN.md
+ * part C step 1): no unverified DOM reading runs in users' browsers.
+ */
+export const MEET_CAPTIONS_ENABLED = false;
+
+/** A caption turn is sent once its text has not changed for this long. */
+export const CAPTION_SETTLE_MS = 1_500;
+/** How often the captions area is read while captions are on. */
+export const CAPTION_POLL_MS = 500;
+const MAX_CAPTION_CHARS = 2_000;
+
+export interface CaptionTurn {
+  /** Stable while Meet keeps the turn on screen (its element). */
+  key: object;
+  speaker: string;
+  text: string;
+}
+
+export interface SettledCaption {
+  speaker: string;
+  text: string;
+  /** When this text first appeared (wall clock, ms). */
+  at: number;
+}
+
+const first = (root: ParentNode, descriptor: SelectorDescriptor): Element | null => {
+  for (const selector of descriptor.selectors) {
+    try {
+      const found = root.querySelector(selector);
+      if (found !== null) return found;
+    } catch {
+      continue;
+    }
+  }
+  return null;
+};
+
+const all = (root: ParentNode, descriptor: SelectorDescriptor): Element[] => {
+  for (const selector of descriptor.selectors) {
+    try {
+      const found = [...root.querySelectorAll(selector)];
+      if (found.length > 0) return found;
+    } catch {
+      continue;
+    }
+  }
+  return [];
+};
+
+const clean = (value: string | null | undefined): string =>
+  (value ?? '').replace(/\s+/g, ' ').trim().slice(0, MAX_CAPTION_CHARS);
+
+/** The caption turns Meet shows now, oldest first; empty when captions are off. */
+export function readCaptionTurns(container: ParentNode): CaptionTurn[] {
+  const region = first(container, CAPTION_SELECTORS.region);
+  if (region === null) return [];
+  const turns: CaptionTurn[] = [];
+  for (const line of all(region, CAPTION_SELECTORS.line)) {
+    const speaker = clean(first(line, CAPTION_SELECTORS.speaker)?.textContent);
+    const text = clean(first(line, CAPTION_SELECTORS.text)?.textContent);
+    if (speaker !== '' && text !== '') turns.push({ key: line, speaker, text });
+  }
+  return turns;
+}
+
+/**
+ * Turns successive readings of the captions area into settled lines. Meet grows a turn's text as
+ * the person talks and rewrites its last words; a line is sent once it stops changing. If a turn
+ * keeps growing after it was sent, only the new words are sent next time.
+ */
+export class CaptionTracker {
+  readonly #seen = new WeakMap<
+    object,
+    { text: string; changedAt: number; firstAt: number; sentChars: number; speaker: string }
+  >();
+  readonly #live = new Set<object>();
+  readonly #settleMs: number;
+
+  constructor(settleMs = CAPTION_SETTLE_MS) {
+    this.#settleMs = settleMs;
+  }
+
+  /** One reading at `now`; returns the lines that settled. */
+  update(turns: readonly CaptionTurn[], now: number): SettledCaption[] {
+    const current = new Set<object>();
+    for (const turn of turns) {
+      current.add(turn.key);
+      const state = this.#seen.get(turn.key);
+      if (state === undefined) {
+        this.#seen.set(turn.key, {
+          text: turn.text,
+          changedAt: now,
+          firstAt: now,
+          sentChars: 0,
+          speaker: turn.speaker,
+        });
+      } else if (state.text !== turn.text) {
+        state.text = turn.text;
+        state.changedAt = now;
+        // Words after what was already sent start where the change began.
+        if (state.sentChars > 0 && turn.text.length > state.sentChars) state.firstAt = now;
+      }
+    }
+    // A turn that scrolled away is settled whatever its age.
+    const gone = [...this.#live].filter((key) => !current.has(key));
+    this.#live.clear();
+    for (const key of current) this.#live.add(key);
+
+    const out: SettledCaption[] = [];
+    const settle = (key: object, force: boolean) => {
+      const state = this.#seen.get(key);
+      if (state === undefined) return;
+      if (!force && now - state.changedAt < this.#settleMs) return;
+      const fresh =
+        state.sentChars > 0 && state.text.length > state.sentChars
+          ? state.text.slice(state.sentChars).trim()
+          : state.sentChars === 0
+            ? state.text
+            : '';
+      if (fresh === '') return;
+      out.push({ speaker: state.speaker, text: fresh, at: state.firstAt });
+      state.sentChars = state.text.length;
+    };
+    for (const key of gone) settle(key, true);
+    for (const key of current) settle(key, false);
+    return out;
+  }
+}
+
+/** Reads the captions area every `CAPTION_POLL_MS` and reports settled lines. */
+export function observeCaptions(
+  container: Document,
+  onLine: (line: SettledCaption) => void,
+  pollMs = CAPTION_POLL_MS,
+): () => void {
+  const tracker = new CaptionTracker();
+  const timer = setInterval(() => {
+    for (const line of tracker.update(readCaptionTurns(container), Date.now())) onLine(line);
+  }, pollMs);
+  return () => clearInterval(timer);
+}

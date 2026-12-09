@@ -19,6 +19,7 @@ Agents and developers must follow accepted ADRs; changing one requires a new ADR
 | [0012](0012-azure-hosting.md) | Move staging hosting from Google Cloud to Azure (Central India) | Accepted 2026-11-12 |
 | [0013](0013-google-calendar-sync.md) | Google Calendar sync (opt-in, read-only) | Accepted 2026-11-18 — separate consent from Settings, sealed refresh token, window polling, Up next, names and titles from invites, notes before the call |
 | [0014](0014-hostinger-bot-runner.md) | Hostinger VPS for the Meet notetaker | Hosting target selected 2026-11-26, guest admission and capacity pending SB-01 |
+| [0015](0015-meet-captions-signal.md) | Meet live captions as a naming and completeness signal | Accepted 2026-12-09 — backend first; caption reader off until checked live; completeness off until the UI marker exists |
 
 **Statuses:** Not started → Proposed → Accepted → (Superseded by NNNN / Rejected)
 

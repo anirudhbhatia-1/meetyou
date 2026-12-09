@@ -33,6 +33,7 @@ import {
 import type { SessionPatch } from './registry.ts';
 import { FileSink, type SessionSink, type SessionTarget } from './sinks.ts';
 import { StreamTimeline } from './timeline.ts';
+import { UTTERANCE_FLUSH_MS, UtteranceBuffer } from './utterance.ts';
 import { UsageMeter } from './usage.ts';
 
 const LANES: readonly Lane[] = ['me', 'them'];
@@ -47,6 +48,8 @@ const PCM16_BYTES_PER_MS = 32;
 export const STT_DOWN_AFTER_FAILURES = 3;
 /** A lane counts as receiving while a frame arrived within this window. */
 const RECEIVING_WINDOW_MS = 5_000;
+/** This many remote lines with no speaking mark at all is logged as a likely Meet DOM change. */
+export const NO_MARKS_MIN_SEGMENTS = 20;
 
 type SttHealth = 'ok' | 'degraded' | 'down';
 
@@ -64,6 +67,8 @@ interface LaneStt {
   /** Per provider stream: Opus packets are wrapped in a fresh Ogg stream (ADR-0003). */
   ogg: OggOpusWriter | null;
   retryAt: number;
+  /** Stores the open stream's held utterance (utterance.ts); null before a stream opens. */
+  flushUtterance: (() => void) | null;
 }
 
 function newLaneStt(): LaneStt {
@@ -74,6 +79,7 @@ function newLaneStt(): LaneStt {
     timeline: new StreamTimeline(),
     ogg: null,
     retryAt: 0,
+    flushUtterance: null,
   };
 }
 
@@ -122,6 +128,14 @@ export class StreamSession {
   readonly #language: SttLanguageMode;
   /** Participant names seen in this call, by lowercase name (never logged, AGENTS §7). */
   readonly #names = new Map<string, string>();
+  /**
+   * Counts on this instance for the end-of-call log (scale plan step 5): remote lines stored and
+   * Meet speaking marks received. Many lines with no marks means the Meet adapter stopped seeing
+   * who talks (a DOM change), so every remote line stays "Speaker N".
+   */
+  #remoteSegmentCount = 0;
+  #speakerMarkCount = 0;
+  #captionCount = 0;
   #sttHealth: SttHealth = 'ok';
   #openFailures = 0;
   #needsBatch = false;
@@ -497,7 +511,12 @@ export class StreamSession {
   #event(event: CaptureEvent): void {
     if (event.sessionId !== this.sessionId) return;
     // After the end the meeting belongs to the pipeline; late signals would change what it read.
-    if (this.#ended && (event.type === 'speaker.active' || event.type === 'participant.joined')) {
+    if (
+      this.#ended &&
+      (event.type === 'speaker.active' ||
+        event.type === 'participant.joined' ||
+        event.type === 'caption.observed')
+    ) {
       return;
     }
     if (event.type === 'video.part_started') {
@@ -519,7 +538,22 @@ export class StreamSession {
           atMs: at,
         }),
       );
+    } else if (event.type === 'caption.observed') {
+      // ADR-0015: a naming and completeness signal for the worker, never the transcript itself.
+      const text = event.text.trim();
+      if (text === '') return;
+      this.#captionCount += 1;
+      const { participantId, at } = event;
+      this.#toSink('speakers', async (t) =>
+        this.#sink.speaker?.(t, {
+          kind: 'caption',
+          externalId: participantId ?? null,
+          atMs: at,
+          text,
+        }),
+      );
     } else if (event.type === 'speaker.active') {
+      this.#speakerMarkCount += 1;
       const { participantId, at } = event;
       this.#toSink('speakers', async (t) =>
         this.#sink.speaker?.(t, { kind: 'active', externalId: participantId, atMs: at }),
@@ -579,7 +613,18 @@ export class StreamSession {
       bytesStored: usage.bytesStored,
       estimatedCostUsd: usage.estimatedCostUsd,
       ...this.latencyFields(),
+      remoteSegmentCount: this.#remoteSegmentCount,
+      speakerMarkCount: this.#speakerMarkCount,
+      speakerNameCount: this.#names.size,
+      captionCount: this.#captionCount,
     });
+    if (this.#remoteSegmentCount >= NO_MARKS_MIN_SEGMENTS && this.#speakerMarkCount === 0) {
+      log('speakers.no_marks', {
+        sessionId: this.sessionId,
+        remoteSegmentCount: this.#remoteSegmentCount,
+        speakerNameCount: this.#names.size,
+      });
+    }
     if (this.#socket === socket) socket.close(1000, 'ended');
     this.#onEnded?.();
   }
@@ -591,8 +636,11 @@ export class StreamSession {
         const stt = this.#laneStt[lane];
         await stt.opening;
         const stream = stt.stream;
+        const flush = stt.flushUtterance;
         stt.stream = null;
         await stream?.close();
+        // Finals that arrived while closing (Deepgram flushes on CloseStream) are stored whole.
+        flush?.();
       }),
     );
   }
@@ -702,15 +750,45 @@ export class StreamSession {
     const streamId = randomUUID();
     const openStartMs = Date.now();
     const sttFields = { sessionId: this.sessionId, lane, provider: provider.name };
+    // One utterance can arrive as several finals; they are stored as one line (utterance.ts).
+    const utterance = new UtteranceBuffer();
+    let flushTimer: ReturnType<typeof setTimeout> | null = null;
+    const flush = (): void => {
+      if (flushTimer !== null) clearTimeout(flushTimer);
+      flushTimer = null;
+      const held = utterance.flush();
+      if (held !== null) this.#storeFinal(lane, timeline, streamId, held);
+    };
+    stt.flushUtterance = flush;
     stt.opening = provider
       .open(
         packets === null ? 'pcm16' : 'ogg_opus',
         {
-          onResult: (result) => this.#onSttResult(lane, timeline, streamId, result),
+          onResult: (result) => {
+            if (!result.final) {
+              this.#sendInterim(lane, timeline, utterance.peek(), result);
+              return;
+            }
+            const sentAt = timeline.sentAt(result.endMs);
+            if (sentAt !== undefined) this.#sttFinalLatency.add(Date.now() - sentAt);
+            const ready = utterance.add(result);
+            if (ready !== null) {
+              if (flushTimer !== null) clearTimeout(flushTimer);
+              flushTimer = null;
+              this.#storeFinal(lane, timeline, streamId, ready);
+              return;
+            }
+            // Held until the speaker pauses: the panel keeps showing it as live text meanwhile.
+            this.#sendInterim(lane, timeline, utterance.peek(), null);
+            if (flushTimer !== null) clearTimeout(flushTimer);
+            flushTimer = setTimeout(flush, UTTERANCE_FLUSH_MS);
+          },
+          onUtteranceEnd: flush,
           onKeytermsRejected: (code) => {
             log('stt.keyterms_rejected', { sessionId: this.sessionId, lane, code });
           },
           onClosed: (reason) => {
+            flush();
             log('stt.closed', { sessionId: this.sessionId, lane, reason });
             // `#closeStt` clears `stream` before closing, so only an unexpected close backs off.
             if (stt.timeline === timeline && stt.stream !== null) {
@@ -755,18 +833,28 @@ export class StreamSession {
       });
   }
 
-  #onSttResult(lane: Lane, timeline: StreamTimeline, streamId: string, result: SttResult): void {
+  /** Live text for the panel: the held part of the utterance, then the provider's interim. */
+  #sendInterim(
+    lane: Lane,
+    timeline: StreamTimeline,
+    held: SttResult | null,
+    interim: SttResult | null,
+  ): void {
     const socket = this.#socket;
-    if (!result.final) {
-      if (socket !== null) {
-        const startMs = timeline.toSessionMs(result.startMs);
-        const text = this.#assembler.interimText(result.text);
-        this.#send(socket, { type: 'transcript.interim', lane, text, startMs });
-      }
-      return;
-    }
-    const sentAt = timeline.sentAt(result.endMs);
-    if (sentAt !== undefined) this.#sttFinalLatency.add(Date.now() - sentAt);
+    if (socket === null) return;
+    const first = held ?? interim;
+    if (first === null) return;
+    const raw = [held?.text, interim?.text]
+      .map((t) => t?.trim() ?? '')
+      .filter((t) => t !== '')
+      .join(' ');
+    const startMs = timeline.toSessionMs(first.startMs);
+    const text = this.#assembler.interimText(raw);
+    this.#send(socket, { type: 'transcript.interim', lane, text, startMs });
+  }
+
+  #storeFinal(lane: Lane, timeline: StreamTimeline, streamId: string, result: SttResult): void {
+    const socket = this.#socket;
     const { segments, echoFlags, invalid } = this.#assembler.finalSegments(
       lane,
       timeline,
@@ -776,6 +864,7 @@ export class StreamSession {
     for (const echo of echoFlags) this.#meter.segment(lane, echo);
     if (invalid > 0) log('segment.invalid', { sessionId: this.sessionId, lane, count: invalid });
     if (segments.length === 0) return;
+    if (lane === 'them') this.#remoteSegmentCount += segments.length;
     // Stored whether or not a client is attached (§8.1 step 5); pushed only to a live client.
     this.#toSink('segments', (target) => this.#sink.segments(target, segments));
     if (socket === null) return;

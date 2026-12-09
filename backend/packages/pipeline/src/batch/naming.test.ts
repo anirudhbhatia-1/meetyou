@@ -247,6 +247,38 @@ describe('applySpeakerNames', () => {
     expect(await names(meetingId, ids)).toEqual({ a: null, b: null });
   });
 
+  /** Meet caption lines (ADR-0015) for a meeting made by `meeting`. */
+  const captions = (
+    meetingId: string,
+    lines: { externalId: string; atMs: number; text: string }[],
+  ) =>
+    env.db.inWorkspace(workspaceId, (tx) =>
+      tx
+        .insertInto('captionSignals')
+        .values(lines.map((l) => ({ id: `cap_${newUlid()}`, workspaceId, meetingId, ...l })))
+        .execute(),
+    );
+
+  it('names an off-screen speaker from Meet captions when no talking mark came (ADR-0015)', async () => {
+    const { meetingId, ids } = await meeting(
+      [
+        { key: 'offscreen', label: 'spk_1', startMs: 1_000, endMs: 3_000 },
+        { key: 'clash', label: 'spk_2', startMs: 10_000, endMs: 12_000 },
+      ],
+      people,
+      // Gaurav's tile was marked every second through the second line only.
+      [10_000, 11_000, 12_000].map((atMs) => ({ externalId: 'meet-gaurav', atMs })),
+    );
+    await captions(meetingId, [
+      // Lakshya had no tile on screen; Meet's caption says it was him.
+      { externalId: 'meet-lakshya', atMs: 1_000, text: 'main kal tak bhej dunga sab kuch' },
+      // A caption from Lakshya inside Gaurav's marked line: two people, so no name.
+      { externalId: 'meet-lakshya', atMs: 10_500, text: 'haan theek hai' },
+    ]);
+    await env.db.inWorkspace(workspaceId, (tx) => nameLiveClusters(tx, meetingId));
+    expect(await names(meetingId, ids)).toEqual({ offscreen: 'Lakshya', clash: null });
+  });
+
   it('splits a line where the speaker changed, keeping its citation and question', async () => {
     // Ten words, one every 400 ms: Gaurav says the first five, Lakshya the rest.
     const words = 'w1 w2 w3 w4 w5 w6 w7 w8 w9 w10'.split(' ').map((text, i) => ({

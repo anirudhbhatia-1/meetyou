@@ -3,13 +3,52 @@ import { describe, expect, it } from 'vitest';
 import {
   attributeLines,
   carryNames,
+  coversSpeech,
   mapSegmentIds,
   lineEvidence,
+  nameCoverageFor,
+  planRemoteReplacement,
   speakerTurns,
   splitAtSpeakerChanges,
   textSimilarity,
   transcriptChange,
 } from './align.ts';
+
+it('rejects a severely shortened turn even when surrounding speech keeps the lane total high', () => {
+  const early = {
+    startMs: 0,
+    endMs: 4000,
+    text: 'We agreed to review the launch plan after lunch today',
+  };
+  const late = {
+    startMs: 620000,
+    endMs: 624000,
+    text: 'Please send the final budget to the team on Friday',
+  };
+  expect(coversSpeech([early, late], [early, { ...late, text: 'Friday' }])).toBe(false);
+  expect(
+    coversSpeech([early, late], [early, { ...late, text: 'Send the final budget on Friday' }]),
+  ).toBe(true);
+});
+
+it('does not use words from other turns as evidence for a missing short reply', () => {
+  const lines = Array.from({ length: 9 }, (_, i) => ({
+    startMs: i * 1000,
+    endMs: (i + 1) * 1000,
+    text: `update ${i}`,
+  }));
+  const remaining = lines.filter((_, i) => i !== 4);
+  expect(
+    coversSpeech(lines, [
+      { startMs: 0, endMs: 9000, text: remaining.map((s) => s.text).join(' '), words: remaining },
+    ]),
+  ).toBe(false);
+  expect(
+    coversSpeech(lines, [
+      { startMs: 0, endMs: 9000, text: lines.map((s) => s.text).join(' '), words: lines },
+    ]),
+  ).toBe(true);
+});
 
 describe('mapSegmentIds', () => {
   it('maps each old segment to the most-overlapping new one on its lane', () => {
@@ -218,6 +257,21 @@ describe('lineEvidence', () => {
     });
   });
 
+  it('lets a line over 6 s keep its name with one missed heartbeat (70%), never a short one', () => {
+    const long = { startMs: 0, endMs: 10_000 };
+    const turn = (endMs: number) => [{ externalId: 'a', startMs: 0, endMs }];
+    expect(lineEvidence(long, turn(6_999))).toBe('sparse');
+    expect(lineEvidence(long, turn(7_000))).toEqual({ person: 'a', coveredMs: 7_000 });
+    const six = { startMs: 0, endMs: 6_000 };
+    expect(lineEvidence(six, turn(4_799))).toBe('sparse');
+    expect(lineEvidence(six, turn(4_800))).toEqual({ person: 'a', coveredMs: 4_800 });
+    expect(nameCoverageFor(6_000)).toBe(0.8);
+    expect(nameCoverageFor(6_001)).toBe(0.7);
+    expect(
+      lineEvidence(long, [...turn(7_000), { externalId: 'b', startMs: 9_000, endMs: 9_200 }]),
+    ).toBe('mixed');
+  });
+
   it('vetoes a name for a brief interruption or competing overlap', () => {
     const line = { startMs: 0, endMs: 10_000 };
     const long = { externalId: 'a', startMs: 0, endMs: 9_900 };
@@ -337,6 +391,36 @@ describe('attributeLines with learned voices', () => {
     expect(names.get('haan')).toBe('lakshya');
   });
 
+  it('learns nothing from a voice with even one line of someone else (scale plan step 4)', () => {
+    // batch_spk_1 is 92% Gaurav, but one short line was clearly Lakshya: diarization merged them.
+    const names = attributeLines(
+      [
+        ...clear,
+        line('merged', 'batch_spk_1', 24_100, 24_700),
+        line('haan', 'batch_spk_1', 30_000, 30_400),
+      ],
+      [...marked, { externalId: 'lakshya', atMs: 24_000 }],
+      batch,
+    );
+    expect(names.get('merged')).toBe('lakshya');
+    expect(names.get('haan')).toBeUndefined();
+    expect(names.get('g1')).toBe('gaurav');
+  });
+
+  it('gives a learned name to a short unmarked line only, not a long unmarked turn', () => {
+    const names = attributeLines(
+      [
+        ...clear,
+        line('short', 'batch_spk_2', 30_000, 32_400),
+        line('long', 'batch_spk_2', 40_000, 46_000),
+      ],
+      marked,
+      batch,
+    );
+    expect(names.get('short')).toBe('lakshya');
+    expect(names.get('long')).toBeUndefined();
+  });
+
   it('does not name overlapping speech from learned voices', () => {
     const overlap = [...talking('gaurav', 40_000, 46_000), ...talking('lakshya', 40_500, 46_000)];
     const names = attributeLines(
@@ -452,5 +536,89 @@ describe('textSimilarity', () => {
       0.6,
     );
     expect(textSimilarity('Fix the refund bug', 'Send the deck')).toBeLessThan(0.2);
+  });
+});
+
+describe('planRemoteReplacement (scale plan step 3)', () => {
+  const live = (id: string, startMs: number, endMs: number, extra: object = {}) => ({
+    id,
+    startMs,
+    endMs,
+    text: `${id} said several words here`,
+    providerLabel: 'spk_1_s1' as string | null,
+    participantId: null as string | null,
+    ...extra,
+  });
+  const batch = (id: string, startMs: number, endMs: number) => ({
+    id,
+    startMs,
+    endMs,
+    text: `${id} said several words here`,
+  });
+  const none = new Set<string>();
+
+  it('replaces covered lines and keeps only the one the batch model missed', () => {
+    const plan = planRemoteReplacement(
+      [live('a', 0, 2_000), live('b', 3_000, 5_000), live('c', 6_000, 8_000)],
+      [batch('x', 0, 2_000), batch('z', 6_000, 8_000)],
+      [],
+      none,
+    );
+    expect(plan?.keep).toEqual(new Set(['b']));
+    expect(plan?.fresh.map((line) => line.id)).toEqual(['x', 'z']);
+    expect(plan?.reasons).toEqual({ coverage: 1, voices: 0, names: 0 });
+  });
+
+  it('drops a batch line over a kept line, and keeps any neighbour it then uncovers', () => {
+    // Batch line `y` spans live `b` and `c`; `b` must stay (a manual name), so `y` goes, and `c`
+    // (covered only by `y`) stays live too. A 200 ms drift overlap with `x` is tolerated.
+    const plan = planRemoteReplacement(
+      [
+        live('a', 0, 2_000),
+        live('b', 3_000, 5_000, { participantId: 'prt_manual' }),
+        live('c', 5_000, 7_000),
+      ],
+      [batch('x', 0, 3_200), batch('y', 3_000, 7_000)],
+      [],
+      none,
+    );
+    expect(plan?.keep).toEqual(new Set(['b', 'c']));
+    expect(plan?.fresh.map((line) => line.id)).toEqual(['x']);
+    expect(plan?.reasons).toEqual({ coverage: 1, voices: 0, names: 1 });
+  });
+
+  it('keeps the lines of two live voices that one batch line would merge', () => {
+    const plan = planRemoteReplacement(
+      [
+        live('a', 0, 2_000, { providerLabel: 'spk_1_s1' }),
+        live('b', 2_000, 4_000, { providerLabel: 'spk_2_s1' }),
+        live('c', 5_000, 7_000),
+      ],
+      [batch('x', 0, 4_000), batch('z', 5_000, 7_000)],
+      [],
+      none,
+    );
+    expect(plan?.keep).toEqual(new Set(['a', 'b']));
+    expect(plan?.fresh.map((line) => line.id)).toEqual(['z']);
+  });
+
+  it('replaces a named line the marks explain, and vetoes a result missing most words', () => {
+    const turns = [{ externalId: 'prt_neha', startMs: 0, endMs: 2_000 }];
+    const plan = planRemoteReplacement(
+      [live('a', 0, 2_000, { participantId: 'prt_neha' })],
+      [batch('x', 0, 2_000)],
+      turns,
+      none,
+    );
+    expect(plan?.keep.size).toBe(0);
+    expect(plan?.carried.get('x')).toBe('prt_neha');
+    expect(
+      planRemoteReplacement(
+        [live('a', 0, 2_000), live('b', 3_000, 5_000)],
+        [{ id: 'x', startMs: 0, endMs: 5_000, text: 'two words' }],
+        [],
+        none,
+      ),
+    ).toBeNull();
   });
 });

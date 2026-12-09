@@ -6,8 +6,8 @@ pointer to where the full detail lives — the linked document stays the source 
 
 | Field | Value |
 |---|---|
-| Last updated | 2026-12-07 (Anirudh, Codex, action item deadlines and evidence) |
-| Updated by | Anirudh (Codex) |
+| Last updated | 2026-12-09 (Anirudh, Claude Code, Meet captions as a signal (ADR-0015), zeno-test Postgres) |
+| Updated by | Anirudh (Claude Code) |
 | Repository | [anirudhbhatia-1/meetyou](https://github.com/anirudhbhatia-1/meetyou) — branches `main`, `anirudh`, `Gauravbro` |
 | Current stage | **Stage 4** complete in code; 2026-11-09 audit fixes landed; Stage-5 hardening planned (AUDIT §4); real Chrome/Meet checks pending (§7) |
 
@@ -209,6 +209,24 @@ Gaurav's S3-07..S3-11 — Gaurav should not start them).** **Stage 4 is complete
 
 Newest first. One entry per working session (either person).
 
+### 2026-12-09 — Anirudh (Codex) — Ten-person transcript verification
+
+Batch replacement checks timed words within each live turn when available and preserves the
+remote lane when one replacement segment would swallow complete turns from distinct provider
+voices. Synthetic gateway and worker tests cover nine remote voices and the microphone lane,
+including overlapping timestamps, a returning voice, a missing short reply and collapsed
+diarization. Worker fixtures verify stored text and names against supplied participant signals.
+Real ten-person acoustic recognition and live Meet capture have not been measured.
+
+### 2026-12-08 — Anirudh (Codex) — Batch transcript speaker turns
+
+Batch conversion now splits remote utterances on word-level speaker changes and retains the
+utterance speaker as a fallback. Recovered speaker changes can split a live row even when the words
+are unchanged. Meeting detail numbers unnamed remote clusters in transcript order. The replacement check also compares word counts against each
+overlapping live passage to catch severe local truncation. Regression fixtures cover a remote
+speaker switching and returning, the microphone lane, and a late turn reduced to one word.
+The reported meeting and a live Chrome/Meet recording remain unverified.
+
 ### 2026-12-07 — Anirudh (Codex) — Action item deadlines and evidence
 
 During summary validation, repeated action items with the same task, owner, deadline and cited
@@ -278,6 +296,95 @@ Changes left uncommitted for review.
 Commit `e1b0399` is present on the local tracking refs for both branches. Its [staging rollout](https://github.com/anirudhbhatia-1/meetyou/actions/runs/47489521050) built and deployed healthy revisions, then failed the synthetic smoke step and successfully rolled back. Both staging gateway and worker image tags were verified at `8c1c8d3` on December 6. The failed execution had no remaining replica to inspect and the environment reported no Log Analytics destination. The internal smoke failure step is unresolved.
 
 Ran `pnpm check` with disposable Redis (892 passing tests) and built the staging MV3 extension. Exercised both writer orders on a disposable PostgreSQL server with the real rename API, batch worker, synthetic audio and a fake STT provider. A trigger barrier and PostgreSQL lock inspection confirmed that both operations actually overlapped. Rename-first returned 200 and the replacement row retained the correction. Batch-first replaced the cluster and the stale PATCH returned 404. This was a one-off verification outside the regular test suite. No production code changed. A metered smoke rerun, the paired language fixtures and a consented staging Meet remain pending.
+
+### 2026-12-09 — Anirudh (Claude Code) — Meet captions as a signal (ADR-0015) and a real-Postgres test project
+
+Anirudh approved part C of the [remaining plan](docs/TRANSCRIPTION_REMAINING_PLAN.md) (backend first) and
+a separate test database. Uncommitted on `anirudh`:
+
+- **Test database:** the connected Supabase account is Lakshya's org; its only project, DeployDesk, is
+  another app, not Zeno staging (staging's ref starts `nxyw`). Created the free project `zeno-test`
+  (ap-south-1, $0). `createRealPgTestEnv` (queue/testing) runs migrations in a per-run schema and drops it.
+  `rename-race.pg.test.ts` checks both orders of a rename and the batch write on the meeting lock; it is
+  skipped until `TEST_PG_URL` is set (password from the zeno-test dashboard, in `.env.test.local`).
+- **ADR-0015** accepted and indexed; AGENTS §9 updated.
+- **Migration 0013:** `caption_signals` (RLS, cascade delete, dedupe per meeting/speaker/time) and
+  `transcript_segments.source` gains `caption`; contract `Segment.source` widened.
+- **Gateway:** `caption.observed` is stored through the DB sink (never logged); `stream.ended` logs
+  `captionCount`.
+- **Worker:** caption lines become speaker marks (one a second across ~350 ms a word, max 8 s), so all
+  naming rules apply; `addMissingCaptionLines` adds `source: 'caption'` lines where under 40% of a
+  caption's words are in the nearby remote text (compared in Roman script), behind `CAPTION_COMPLETENESS`
+  (off), idempotent, and re-queues the notes.
+- **Extension:** `captions.ts` (reader, `CaptionTracker` settling after 1.5 s, sending only new words),
+  `CAPTION_SELECTORS` marked **[Verify]**, `meet.caption` → service worker → `capture.caption` →
+  recorder (5 lines/s max) → `caption.observed`; all off behind `MEET_CAPTIONS_ENABLED = false`.
+
+`pnpm check` passed (958 tests; the two real-Postgres tests skip without `TEST_PG_URL`). Open: the live
+caption selector check (then switch the reader on), the "from captions" marker and the side-panel
+prompt (DESIGN), then `CAPTION_COMPLETENESS=on` on staging.
+
+### 2026-12-09 — Anirudh (Claude Code) — Remaining transcription plan: parts A and E1
+
+Implemented the decision-free parts of [TRANSCRIPTION_REMAINING_PLAN.md](docs/TRANSCRIPTION_REMAINING_PLAN.md),
+uncommitted on `anirudh`:
+
+- **A1–A3:** product event `speaker_marks_missing` (`remoteTiles`, `secondsInCall`; counts only, no
+  schema change). The content script runs `watchMissingMarks` (`extension/src/adapters/meet/marks-watchdog.ts`):
+  after 60 s in a call with 2+ others on screen and no speaking mark at all, it sends
+  `meet.signal-missing` once; the service worker tracks the event once per recording.
+- **A5:** STAGING_SETUP §9.6 has the SQL for the event, the gateway log query (`speakers.no_marks`,
+  `stream.ended` counts) and how to read the smoke job's segment shape.
+- **E1:** the smoke job's `smoke.passed` line now carries `segmentCount`, `medianSegmentMs` and
+  `wordsPerSegmentCount`, so the next deploy shows whether step 1 cut fragments.
+
+Not done, by the plan's order: A4 and B1 (a live Meet check by Anirudh or Gaurav), B2/B3 (depend on
+it), C (captions: ADR and schema approval), D (paid trial and decisions), E2–E3 (the consented
+staging call), F (schema approval). `pnpm check` passed (947 tests, disposable Redis).
+
+### 2026-12-09 — Anirudh (Claude Code) — Transcription at scale: steps 1–6 implemented
+
+Implemented [TRANSCRIPTION_SCALE_PLAN.md](docs/TRANSCRIPTION_SCALE_PLAN.md) on `anirudh`, uncommitted:
+
+- **Step 1, longer utterances:** Deepgram streaming now uses `endpointing=300` and `utterance_end_ms=1000`
+  (docs checked 2026-12-09: one utterance can produce several `is_final` results before `speech_final`).
+  The gateway joins them (`backend/apps/gateway/src/utterance.ts`) and stores one line at `speech_final`,
+  `UtteranceEnd`, 3 s of quiet, 15 s length or stream close; the panel keeps showing the held text as
+  interim. A provider that does not mark utterance ends is unchanged. AGENTS §10 updated.
+- **Step 2, mark timing:** the Meet adapter repeats a talker every 1 s (was 2 s); the panel allows a
+  4.5 s gap and a 1.25 s tail; the worker names lines over 6 s at 70% coverage (80% otherwise). A second
+  person marked in a line still removes the name.
+- **Step 3, per-line batch guard:** `planRemoteReplacement` (align.ts) keeps only the remote live lines
+  the batch result does not cover, that one batch line would merge with another voice, or that carry an
+  unexplained (possibly manual) name it cannot carry; batch lines over kept lines are dropped and
+  coverage is rechecked. The half-the-words lane veto stays. `batch.done` logs kept counts by reason.
+- **Step 4, learned voices:** never learned from a voice with any mixed or contradicting line; a learned
+  name goes only to unmarked lines under 2.5 s.
+- **Step 6, keyterms:** names seen in the call first (latest 25 people), then invite names and companies,
+  then the glossary, so providers trim the glossary first.
+- **Step 5, partial:** `stream.ended` logs `remoteSegmentCount`, `speakerMarkCount`, `speakerNameCount`;
+  `speakers.no_marks` when 20+ remote lines had no mark. Not done: the extension-side product event (needs
+  a shared contract change) and the structural selector fallback (needs a live Meet check).
+- **Step 7 not done:** needs a read-only check of Meet's People panel in a live call.
+- **What is still open** (rest of step 5, step 7, the mono-track overlap limit, the language trial, two
+  measurements, two schema decisions) is planned in [TRANSCRIPTION_REMAINING_PLAN.md](docs/TRANSCRIPTION_REMAINING_PLAN.md),
+  with options and a recommendation (Meet captions as a naming/completeness signal, FR-SPK-04) for Anirudh.
+
+Not verified: the before/after fragment measurement (fixtures store finished lines, not Deepgram results;
+needs a live stream) and the adapter's DOM cost at 1 Hz with 10 tiles. `pnpm check` passed (941 tests,
+gateway with a disposable Redis). Staging test with 5+ consenting people still to run.
+
+### 2026-12-09 — Anirudh (Claude Code) — Plan: complete words and right names with up to 10 people
+
+Deploy follow-up: the 2026-12-05 staging smoke failure (`meeting_delete`) also happened against the old
+code, so it was environmental; `978f69b` (includes `e1b0399`) deployed on 2026-12-07 and passed smoke.
+
+Traced the speech path for a 10-person Meet and wrote [TRANSCRIPTION_SCALE_PLAN.md](docs/TRANSCRIPTION_SCALE_PLAN.md)
+for the implementing agent: nine problems (fragmenting live finals, tight heartbeat timing, all-or-nothing
+batch guards, learned-voice spread, silent selector breaks, keyterm cut-off, off-screen tiles, one mixed
+remote track, one language per call) with seven ordered steps, file anchors, thresholds and acceptance
+tests. Problems 8–9 are decisions for Anirudh (captions as a signal / notetaker per person; the A3
+language trial). Documentation only; no code changed.
 
 ### 2026-12-05 — Anirudh (Claude Code, continuing Codex) — Conservative speaker names and language regression tests
 

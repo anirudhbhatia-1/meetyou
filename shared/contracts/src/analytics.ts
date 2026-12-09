@@ -29,6 +29,9 @@ export const ProductEvent = z.discriminatedUnion('name', [
     consentMode: z.enum(['one_click', 'automatic', 'off']),
   }),
   event('recording_stopped', { durationMs: DurationMs }),
+  // Meet showed other people for a minute but no one was ever marked as talking: the Meet page
+  // probably changed and speaker names will stay generic (docs/TRANSCRIPTION_REMAINING_PLAN.md A).
+  event('speaker_marks_missing', { remoteTiles: Count, secondsInCall: Count }),
   event('recording_failed', {
     error: z.enum([
       'tab_capture_failed',

@@ -61,3 +61,46 @@ export async function createQueueTestEnv(): Promise<{
     },
   };
 }
+
+/**
+ * A real Postgres for tests PGlite cannot run (two sessions holding locks at once), from
+ * `TEST_PG_URL` (the `zeno-test` Supabase project, session pooler, 2026-12-09). Each run gets its
+ * own schema, dropped on close, so runs never see each other's rows. Never point this at staging
+ * or production: it creates and drops schemas.
+ */
+export async function createRealPgTestEnv(url: string): Promise<{
+  pool: pg.Pool;
+  db: Db;
+  close(): Promise<void>;
+}> {
+  const schema = `t_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+  const admin = new pg.Client({ connectionString: url });
+  await admin.connect();
+  try {
+    await admin.query(`CREATE SCHEMA ${schema}`);
+  } finally {
+    await admin.end();
+  }
+  const pool = new pg.Pool({
+    connectionString: url,
+    max: 6,
+    types: TYPE_PARSERS,
+    options: `-c search_path=${schema}`,
+  });
+  pool.on('error', () => undefined);
+  pool.on('connect', (client) => client.on('error', () => undefined));
+  const client = await pool.connect();
+  try {
+    await migrate(pgRunner(client));
+  } finally {
+    client.release();
+  }
+  return {
+    pool,
+    db: new Db(pool),
+    async close() {
+      await pool.query(`DROP SCHEMA ${schema} CASCADE`);
+      await pool.end();
+    },
+  };
+}

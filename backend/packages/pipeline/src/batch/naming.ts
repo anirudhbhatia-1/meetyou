@@ -3,6 +3,7 @@ import type { WorkspaceTx } from '@meetyou/db';
 import { z } from 'zod';
 
 import { attributeLines, lineEvidence, speakerTurns, splitAtSpeakerChanges } from './align.ts';
+import { captionMarks, loadCaptions } from './captions.ts';
 
 /** The capture adapter reserves this format for its synthetic name-derived participant IDs. */
 const NAME_DERIVED_ID = /^p_[0-9a-f]{8}$/;
@@ -57,6 +58,8 @@ export async function loadSpeakerEvidence(tx: WorkspaceTx, meetingId: string) {
       .where('meetingId', '=', meetingId)
       .execute()
   ).map((s) => ({ externalId: s.externalId, atMs: Number(s.atMs) }));
+  // Meet captions name who spoke too (ADR-0015), including people with no tile on screen.
+  rawSignals.push(...captionMarks(await loadCaptions(tx, meetingId)));
   const rowOf = participantRowsByExternalId(participants);
   // A signal from someone without a row is still evidence that another person spoke; its key
   // cannot be a row ID, so a line it wins stays unnamed.
@@ -222,7 +225,7 @@ type StoredLine = {
   meetingId: string;
   startMs: number;
   endMs: number;
-  source: 'live' | 'batch';
+  source: Segment['source'];
   text: string;
   rawText: string;
   language: string;
