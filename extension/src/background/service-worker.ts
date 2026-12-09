@@ -7,6 +7,8 @@ import {
   parseMeetMuteReply,
   parseSidePanelMessage,
   parseRoster,
+  parseSignalMissing,
+  parseCaption,
   parseSpeakerSignal,
   parseMeetTitle,
   senderTabId,
@@ -218,6 +220,9 @@ type PropsOf<N extends ProductEvent['name']> = Extract<ProductEvent, { name: N }
  * Product analytics (S4-15): one event at a time (a few per meeting), best effort. Nothing is sent
  * without an account or while the cached account settings say the user opted out.
  */
+/** Recordings whose missing speaking marks were already reported (one event each). */
+const signalMissingReported = new Set<string>();
+
 function track<N extends ProductEvent['name']>(name: N, props: PropsOf<N>): void {
   if (auth === null) return;
   const event = { name, at: new Date().toISOString(), props } as ProductEvent;
@@ -1050,6 +1055,36 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           // AGENTS §7: no names or participant IDs in logs.
           logError('forward speaker failed', error);
         }
+      });
+      return false;
+    }
+    if (record.type === 'meet.caption') {
+      // ADR-0015: a settled caption line, forwarded to the recorder of this tab (no logs).
+      const caption = parseCaption(record);
+      if (caption === null) return false;
+      enqueueCapture(async () => {
+        const state = await loadCaptureState();
+        if (fromTab === null || state.tabId !== fromTab || !canStop(state)) return;
+        try {
+          await sendToOffscreen(caption);
+        } catch (error: unknown) {
+          logError('forward caption failed', error);
+        }
+      });
+      return false;
+    }
+    if (record.type === 'meet.signal-missing') {
+      // Meet showed people for a minute but no one was marked talking: names will stay generic.
+      // Counted once per recording, counts only (remaining plan part A).
+      const missing = parseSignalMissing(record);
+      if (missing === null) return false;
+      enqueueCapture(async () => {
+        const state = await loadCaptureState();
+        if (fromTab === null || state.tabId !== fromTab || !canStop(state)) return;
+        const key = state.sessionId ?? `tab:${fromTab}`;
+        if (signalMissingReported.has(key)) return;
+        signalMissingReported.add(key);
+        track('speaker_marks_missing', missing);
       });
       return false;
     }

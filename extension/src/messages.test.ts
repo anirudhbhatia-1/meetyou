@@ -13,6 +13,8 @@ import {
   senderTabId,
   parseConsentResult,
   parseRoster,
+  parseSignalMissing,
+  parseCaption,
   MAX_ROSTER,
 } from './messages.ts';
 
@@ -370,5 +372,37 @@ describe('side panel failure states (S4-08)', () => {
       target: 'sidepanel',
       type: 'capture.limit_warning',
     });
+  });
+});
+
+describe('parseSignalMissing (remaining plan part A)', () => {
+  it('passes two counts and nothing else', () => {
+    expect(parseSignalMissing({ remoteTiles: 3, secondsInCall: 60, displayName: 'Neha' })).toEqual({
+      remoteTiles: 3,
+      secondsInCall: 60,
+    });
+    expect(parseSignalMissing({ remoteTiles: '3', secondsInCall: 60 })).toBeNull();
+    expect(parseSignalMissing({ remoteTiles: -1, secondsInCall: 60 })).toBeNull();
+    expect(parseSignalMissing({ remoteTiles: 2.5, secondsInCall: 60 })).toBeNull();
+    expect(parseSignalMissing({ remoteTiles: 2 })).toBeNull();
+  });
+});
+
+describe('parseCaption (ADR-0015)', () => {
+  it('keeps the speaker ID when known, trims and caps the text, refuses empty lines', () => {
+    expect(parseCaption({ participantId: 'spaces/1', text: '  kal release  ', at: 5 })).toEqual({
+      target: 'offscreen',
+      type: 'capture.caption',
+      participantId: 'spaces/1',
+      text: 'kal release',
+      at: 5,
+    });
+    expect(parseCaption({ text: 'x'.repeat(3_000), at: 5 })?.text).toHaveLength(2_000);
+    expect(parseCaption({ text: 'kal', at: 5 })).not.toHaveProperty('participantId');
+    expect(parseCaption({ text: '   ', at: 5 })).toBeNull();
+    expect(parseCaption({ text: 'kal', at: 'now' })).toBeNull();
+    expect(
+      parseOffscreenMessage({ target: 'offscreen', type: 'capture.caption', text: 'kal', at: 1 }),
+    ).toMatchObject({ type: 'capture.caption' });
   });
 });

@@ -359,6 +359,14 @@ Work like a careful senior engineer pairing with the developer.
   joins as "Zeno Notetaker". Code names stay: `@meetyou/*` packages, the repo, cloud resource
   names and the `X-Minutes-Client` header.
 
+- **2026-12-09 — Meet captions as a signal (Anirudh):** [ADR-0015](docs/adr/0015-meet-captions-signal.md)
+  accepted. Meet live captions name speakers (overlapping and off-screen people) and, behind
+  `CAPTION_COMPLETENESS` (off), add `source: 'caption'` lines where the mixed audio lost the words;
+  audio-derived text is never replaced and captions are never the only transcript (§2). The Meet
+  caption reader stays off (`MEET_CAPTIONS_ENABLED = false`) until its selectors are checked live.
+  Real-Postgres tests use the separate free Supabase project `zeno-test` (Lakshya's org) via
+  `TEST_PG_URL`, never staging.
+
 ### Open (do not assume an answer)
 - LLM for summaries (D-04): [ADR-0007](docs/adr/0007-llm-provider-and-prompt-versions.md)
   **Proposed** 2026-11-09 — Gemini 3.6 Flash on the Gemini API (evaluation baseline in
@@ -388,6 +396,10 @@ Full provider research: [docs/STT_PREFLIGHT.md](docs/STT_PREFLIGHT.md).
   hold names, so add `redact_usage=true` (checked 2026-11-18). Send
   `KeepAlive` every 3–5 s during silence or the connection closes after ~10 s. Add
   `mip_opt_out=true` to every request.
+- Deepgram streaming uses `endpointing=300` and `utterance_end_ms=1000` (min 1000, needs
+  `interim_results`). One utterance can arrive as several `is_final` results before
+  `speech_final`; the gateway joins them into one line and stores it at `speech_final`,
+  `UtteranceEnd`, 3 s of quiet, 15 s length or stream close (`utterance.ts`, checked 2026-12-09).
 - Deepgram `language=multi` (Nova-3) covers 55 languages since 2026-10-23 and `language_hint` only
   biases it: Hindi came out as Spanish or Japanese. Use a monolingual `language` (`en` / `hi`,
   mapped from "What people speak" in `deepgram-language.ts`); never `multi` (checked 2026-12-04).

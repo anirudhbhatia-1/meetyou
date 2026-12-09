@@ -54,6 +54,20 @@ export function keytermsWithinBudget(terms: readonly string[]): string[] {
   return out;
 }
 
+/**
+ * Pause that ends a finalized stretch of speech (developers.deepgram.com/docs/endpointing, checked
+ * 2026-12-09: milliseconds, default 10; 300–500 "for conversations where speakers pause
+ * mid-thought"). It was 100, which cut multi-person calls into fragments that each needed their own
+ * speaker evidence (docs/TRANSCRIPTION_SCALE_PLAN.md step 1).
+ */
+export const ENDPOINTING_MS = 300;
+/**
+ * Word gap after which Deepgram sends `UtteranceEnd` (docs/utterance-end, checked 2026-12-09:
+ * minimum and default 1000 ms, maximum 5000, needs `interim_results=true`). It closes an utterance
+ * whose last result did not carry `speech_final` (noisy audio keeps endpointing from firing).
+ */
+export const UTTERANCE_END_MS = 1_000;
+
 export function deepgramStreamUrl(
   input: SttInput,
   diarize = false,
@@ -72,7 +86,8 @@ export function deepgramStreamUrl(
     // covers keyterms sent later in `Configure` is not documented [Verify].
     redact_usage: 'true',
     interim_results: 'true',
-    endpointing: '100',
+    endpointing: String(ENDPOINTING_MS),
+    utterance_end_ms: String(UTTERANCE_END_MS),
   });
   // Containerized audio (Ogg Opus): Deepgram reads the header, so encoding and sample rate are
   // omitted (developers.deepgram.com/docs/determining-your-audio-format-for-live-streaming-audio).
@@ -102,6 +117,7 @@ const DgWord = z.object({
 const DgResults = z.object({
   type: z.literal('Results'),
   is_final: z.boolean().optional(),
+  speech_final: z.boolean().optional(),
   start: z.number(),
   duration: z.number(),
   channel: z.object({
@@ -127,6 +143,23 @@ function languageOf(alt: z.infer<typeof DgResults>['channel']['alternatives'][nu
 }
 
 /**
+ * True for Deepgram's `UtteranceEnd` message (docs/utterance-end): `{ type, channel, last_word_end }`.
+ * `last_word_end: -1` means the utterance was already finalized; the docs say to ignore it.
+ */
+export function isUtteranceEnd(raw: string): boolean {
+  let json: unknown;
+  try {
+    json = JSON.parse(raw);
+  } catch {
+    return false;
+  }
+  const parsed = z
+    .object({ type: z.literal('UtteranceEnd'), last_word_end: z.number().optional() })
+    .safeParse(json);
+  return parsed.success && parsed.data.last_word_end !== -1;
+}
+
+/**
  * `language` is the stream's monolingual code: Deepgram tags words with a language only under
  * `language=multi`, so results without tags carry the requested one.
  */
@@ -142,8 +175,12 @@ export function parseDeepgramMessage(raw: string, language?: string): SttResult 
   const alt = parsed.data.channel.alternatives[0];
   if (alt === undefined || alt.transcript.trim() === '') return null;
   const tagged = languageOf(alt) ?? language;
+  const final = parsed.data.is_final === true;
   return {
-    final: parsed.data.is_final === true,
+    final,
+    // Several finals can make one utterance; `speech_final` closes it (docs/understand-endpointing-
+    // interim-results, checked 2026-12-09). Absent on a final, it is the end only if the docs change.
+    ...(final ? { speechFinal: parsed.data.speech_final === true } : {}),
     text: alt.transcript,
     startMs: Math.round(parsed.data.start * 1000),
     endMs: Math.round((parsed.data.start + parsed.data.duration) * 1000),
@@ -321,6 +358,10 @@ export function deepgramProvider(apiKey: string): SttStreamingProvider {
         if (isBinary) return;
         const raw = data.toString();
         if (keyterms.handle(raw)) return;
+        if (isUtteranceEnd(raw)) {
+          handlers.onUtteranceEnd?.();
+          return;
+        }
         const result = parseDeepgramMessage(raw, language);
         if (result !== null) handlers.onResult(result);
       });

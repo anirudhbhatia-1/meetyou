@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   detectActiveSpeakers,
   detectParticipantTiles,
+  DEFAULT_HEARTBEAT_MS,
   observeActiveSpeakers,
 } from './speaker-signal.ts';
 
@@ -798,6 +799,31 @@ describe('Meet Active-Speaker Signal Adapter (S1-08)', () => {
       expect(ids.slice(before)).toEqual(['gaurav']);
 
       unsubscribe();
+    });
+
+    it('repeats a continuing speaker about every second by default (scale plan step 2)', () => {
+      vi.useFakeTimers();
+      const tile: MockDomNode = {
+        attributes: { 'data-participant-id': 'asha' },
+        children: [
+          { attributes: { 'aria-label': 'More options for Asha' } },
+          { attributes: { 'data-is-speaking': 'true' } },
+        ],
+      };
+      const rootNode: MockDomNode = { children: [tile] };
+      const doc = {
+        body: {} as HTMLElement,
+        querySelectorAll: (sel: string) => queryAll(rootNode, sel).map((d) => makeMockElement(d)),
+      } as unknown as Document;
+      const at: number[] = [];
+      const start = Date.now();
+      const unsubscribe = observeActiveSpeakers(doc, (event) => at.push(event.at - start));
+      vi.advanceTimersByTime(5_000);
+      unsubscribe();
+      expect(DEFAULT_HEARTBEAT_MS).toBe(1_000);
+      expect(at.length).toBeGreaterThanOrEqual(5);
+      const gaps = at.slice(1).map((t, i) => t - (at[i] ?? 0));
+      expect(Math.max(...gaps)).toBeLessThanOrEqual(1_500);
     });
   });
 });

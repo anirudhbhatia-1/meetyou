@@ -4,9 +4,11 @@ interface Mark {
 }
 
 const EDGE_MS = 500;
-const TAIL_MS = 750;
-// The adapter reports a continuing speaker every 2–3 seconds. A larger gap is unsupported.
-const HEARTBEAT_GAP_MS = 3_000;
+/** The last mark may come this long before the line's end (a heartbeat plus Meet's lag). */
+const TAIL_MS = 1_250;
+// The adapter reports a continuing speaker about every second. A gap this long means several
+// heartbeats were missed (silence or a stalled tab), not a timing wobble: the name is unsupported.
+const HEARTBEAT_GAP_MS = 4_500;
 const MAX_MARKS = 1_024;
 
 export class LiveSpeakerEvidence {

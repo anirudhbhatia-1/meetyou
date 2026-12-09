@@ -4,17 +4,21 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { encodeAudioFrame, packOpusFrame, ServerMessage, type Lane } from '@meetyou/contracts';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import WebSocket from 'ws';
 
 import { LocalChunkStore, MemoryChunkStore, type ChunkStore } from './chunk-store.ts';
 import { LaneChunker } from './lane-chunker.ts';
 import { createGateway, SUBPROTOCOL, tokenFromProtocols, type Gateway } from './server.ts';
+import { NO_MARKS_MIN_SEGMENTS } from './session.ts';
 import { checkLane } from './session-check.ts';
 import { EchoDetector, echoThreshold, echoTokens, wordSimilarity } from './echo.ts';
 import {
+  calendarKeyterms,
   DEEPGRAM_CAPABILITIES,
   deepgramStreamUrl,
+  keytermsWithinBudget,
+  MAX_KEYTERM_PEOPLE,
   nameKeyterms,
   sessionKeyterms,
 } from '@meetyou/providers';
@@ -308,6 +312,107 @@ describe('gateway end to end', () => {
     });
   });
 
+  it('stores the finals of one utterance as one line, shown live until the pause', async () => {
+    const store = new MemoryChunkStore();
+    let handlers: Parameters<SttProvider['open']>[1] | null = null;
+    const stt: SttProvider = {
+      name: 'manual',
+      capabilities: DEEPGRAM_CAPABILITIES,
+      usdPerMinute: null,
+      open(_input, h) {
+        handlers = h;
+        return Promise.resolve({ send: () => undefined, close: () => Promise.resolve() });
+      },
+    };
+    const base = await start(store, stt);
+    const { sessionId, streamUrl } = await post(`${base}/v1/dev/sessions`);
+    const { streamToken } = await post(`${base}/v1/dev/sessions/${sessionId}/stream-token`);
+    const client = new Client(streamUrl ?? '', streamToken ?? '');
+    await client.opened;
+    client.hello(sessionId ?? '');
+    await client.until((m) => m.some((x) => x.type === 'ready'));
+    client.sendFrames('them', 0, 4);
+    for (let i = 0; i < 100 && handlers === null; i++) await new Promise((r) => setTimeout(r, 10));
+    const h = handlers as Parameters<SttProvider['open']>[1] | null;
+    if (h === null) throw new Error('provider never opened');
+
+    h.onResult({ final: true, speechFinal: false, text: 'kal ka', startMs: 100, endMs: 600 });
+    await client.until((m) =>
+      m.some((x) => x.type === 'transcript.interim' && x.text === 'kal ka'),
+    );
+    h.onResult({ final: false, text: 'release', startMs: 700, endMs: 900 });
+    await client.until((m) =>
+      m.some((x) => x.type === 'transcript.interim' && x.text === 'kal ka release'),
+    );
+    h.onResult({
+      final: true,
+      speechFinal: false,
+      text: 'release Friday hai',
+      startMs: 700,
+      endMs: 1_500,
+    });
+    expect(store.segments).toHaveLength(0);
+    h.onUtteranceEnd?.();
+    for (let i = 0; i < 100 && store.segments.length === 0; i++) {
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    expect(store.segments.map((s) => [s.text, s.startMs, s.endMs])).toEqual([
+      ['kal ka release Friday hai', 100, 1_500],
+    ]);
+    // A final with speech_final is stored at once.
+    h.onResult({ final: true, speechFinal: true, text: 'theek hai', startMs: 2_000, endMs: 2_600 });
+    for (let i = 0; i < 100 && store.segments.length < 2; i++) {
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    expect(store.segments.map((s) => s.text)).toEqual(['kal ka release Friday hai', 'theek hai']);
+    client.socket.terminate();
+    await client.closed;
+  });
+
+  it('logs a likely Meet DOM change when many remote lines arrive with no speaking mark', async () => {
+    const store = new MemoryChunkStore();
+    let handlers: Parameters<SttProvider['open']>[1] | null = null;
+    const stt: SttProvider = {
+      name: 'manual',
+      capabilities: DEEPGRAM_CAPABILITIES,
+      usdPerMinute: null,
+      open(_input, h) {
+        handlers = h;
+        return Promise.resolve({ send: () => undefined, close: () => Promise.resolve() });
+      },
+    };
+    const base = await start(store, stt);
+    const { sessionId, streamUrl } = await post(`${base}/v1/dev/sessions`);
+    const { streamToken } = await post(`${base}/v1/dev/sessions/${sessionId}/stream-token`);
+    const client = new Client(streamUrl ?? '', streamToken ?? '');
+    await client.opened;
+    client.hello(sessionId ?? '');
+    await client.until((m) => m.some((x) => x.type === 'ready'));
+    client.sendFrames('them', 0, 4);
+    for (let i = 0; i < 100 && handlers === null; i++) await new Promise((r) => setTimeout(r, 10));
+    const h = handlers as Parameters<SttProvider['open']>[1] | null;
+    if (h === null) throw new Error('provider never opened');
+    for (let i = 0; i < NO_MARKS_MIN_SEGMENTS; i++) {
+      h.onResult({ final: true, text: `line ${i}`, startMs: i * 1_000, endMs: i * 1_000 + 500 });
+    }
+    await client.until(
+      (m) => m.filter((x) => x.type === 'transcript.segment').length === NO_MARKS_MIN_SEGMENTS,
+    );
+    const logged = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    client.socket.send(JSON.stringify({ type: 'control', action: 'end', at: 30_000 }));
+    await client.closed;
+    const lines = logged.mock.calls.map(
+      ([line]) => JSON.parse(String(line)) as Record<string, unknown>,
+    );
+    logged.mockRestore();
+    expect(lines.find((line) => line.message === 'speakers.no_marks')).toMatchObject({
+      remoteSegmentCount: NO_MARKS_MIN_SEGMENTS,
+    });
+    expect(lines.find((line) => line.message === 'stream.ended')).toMatchObject({
+      speakerMarkCount: 0,
+    });
+  });
+
   it('stores Opus as Ogg files and streams Ogg (headers first) to STT without decoding', async () => {
     const store = new MemoryChunkStore();
     const stt = new FakeStt();
@@ -517,12 +622,34 @@ describe('participant names as keyterms', () => {
     expect(nameKeyterms('Sri Lakshmi N')).toEqual(['Sri Lakshmi N', 'Lakshmi']);
   });
 
-  it('puts the glossary first and drops repeats', () => {
+  it('puts the people in the call first and drops repeats (scale plan step 6)', () => {
     expect(sessionKeyterms(['Minutes', 'neha'], ['Neha Kapoor', 'Rohan'])).toEqual([
-      'Minutes',
-      'neha',
       'Neha Kapoor',
+      'Neha',
       'Rohan',
+      'Minutes',
     ]);
+  });
+
+  it('keeps every call name when 12 people, a big invite and a glossary exceed the budget', () => {
+    const people = Array.from({ length: 12 }, (_, i) => `Person${i} Surname${i}`);
+    const invite = Array.from({ length: 12 }, (_, i) => ({
+      name: `Invitee${i} Family${i}`,
+      email: null,
+    }));
+    const glossary = Array.from({ length: 40 }, (_, i) => `term${i}`);
+    const sent = keytermsWithinBudget(sessionKeyterms(calendarKeyterms(glossary, invite), people));
+    // Every call participant's full and first name survives; the glossary is trimmed first.
+    for (const name of people) {
+      expect(sent).toContain(name);
+      expect(sent).toContain(name.split(' ')[0]);
+    }
+    expect(sent.indexOf('Person11 Surname11')).toBeLessThan(sent.indexOf('Invitee0 Family0'));
+    expect(sent).not.toContain('term39');
+    // Past 25 people, the most recently seen are kept.
+    const crowd = Array.from({ length: 30 }, (_, i) => `Guest${i}`);
+    const terms = sessionKeyterms([], crowd);
+    expect(terms).toHaveLength(MAX_KEYTERM_PEOPLE);
+    expect(terms[0]).toBe('Guest5');
   });
 });

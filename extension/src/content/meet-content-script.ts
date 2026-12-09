@@ -14,8 +14,14 @@ import {
   type SelectorHealthReport,
 } from '../adapters/meet/health.ts';
 import { extractMeetingMetadata, type MeetingMetadata } from '../adapters/meet/metadata.ts';
+import { MEET_CAPTIONS_ENABLED, observeCaptions } from '../adapters/meet/captions.ts';
+import { watchMissingMarks, type MarksWatchdog } from '../adapters/meet/marks-watchdog.ts';
 import { detectMuteState, observeMuteState } from '../adapters/meet/mute-signal.ts';
-import { detectParticipantTiles, observeActiveSpeakers } from '../adapters/meet/speaker-signal.ts';
+import {
+  detectParticipantTiles,
+  nameHash,
+  observeActiveSpeakers,
+} from '../adapters/meet/speaker-signal.ts';
 import { PILL_LAYOUT_KEY } from './pill-model.ts';
 import { PromptChip } from './prompt-chip.ts';
 import { RecordingPill, type RecordingSnapshot } from './recording-pill.ts';
@@ -35,6 +41,24 @@ let stopMuteObserving: (() => void) | null = null;
 let stopSpeakerObserving: (() => void) | null = null;
 let stopRosterWatching: (() => void) | null = null;
 let healthRecheckTimer: ReturnType<typeof setTimeout> | null = null;
+/** Reports a call where no one is ever marked as talking (Meet changed its page); null outside calls. */
+let marksWatchdog: MarksWatchdog | null = null;
+let stopCaptionObserving: (() => void) | null = null;
+
+/**
+ * Meet's ID for a caption speaker, as the talking marks use it (ADR-0015): the one roster entry
+ * with that name, else the adapter's name-derived ID; none when two people share the name or it
+ * is the user (their speech is the `me` lane).
+ */
+function captionSpeakerId(speaker: string): string | undefined | null {
+  const name = speaker.replace(/\s+/g, ' ').trim().toLowerCase();
+  const matches = detectParticipantTiles(document, { selfDisplayName }).filter(
+    (p) => p.displayName?.replace(/\s+/g, ' ').trim().toLowerCase() === name,
+  );
+  if (matches.some((p) => p.isSelf) || name === 'you') return null;
+  if (matches.length === 1) return matches[0]?.participantId;
+  return matches.length === 0 ? `p_${nameHash(name)}` : undefined;
+}
 /** Sends the roster now (a recording just started); null while not in a call. */
 let sendRosterNow: (() => void) | null = null;
 let lastRecordingStatus: string | null = null;
@@ -72,6 +96,10 @@ function teardown(): void {
   stopSpeakerObserving = null;
   stopRosterWatching?.();
   stopRosterWatching = null;
+  marksWatchdog?.stop();
+  marksWatchdog = null;
+  stopCaptionObserving?.();
+  stopCaptionObserving = null;
   promptChip.unmount();
   recordingPill.unmount();
 }
@@ -224,10 +252,26 @@ function updateSignalObservers(state: string): void {
         notifyExtension({ type: 'meet.mute-changed', muted: event.muted, at: event.at });
       });
     }
+    marksWatchdog ??= watchMissingMarks({
+      remoteTiles: () =>
+        detectParticipantTiles(document, { selfDisplayName }).filter((p) => !p.isSelf).length,
+      onMissing: ({ remoteTiles, secondsInCall }) => {
+        console.warn(
+          `[Zeno] No speaking marks after ${secondsInCall} s with ${remoteTiles} others`,
+        );
+        notifyExtension({
+          type: 'meet.signal-missing',
+          remoteTiles,
+          secondsInCall,
+          at: Date.now(),
+        });
+      },
+    });
     if (stopSpeakerObserving === null) {
       stopSpeakerObserving = observeActiveSpeakers(
         document,
         (event) => {
+          marksWatchdog?.mark();
           // AGENTS §7: no names in logs; Meet's own participant IDs are not logged either.
           console.log(`[Zeno] Active speaker changed (self=${event.speaker.isSelf})`);
           notifyExtension({
@@ -242,6 +286,19 @@ function updateSignalObservers(state: string): void {
       );
     }
     stopRosterWatching ??= watchRoster();
+    if (MEET_CAPTIONS_ENABLED && stopCaptionObserving === null) {
+      stopCaptionObserving = observeCaptions(document, ({ speaker, text, at }) => {
+        const participantId = captionSpeakerId(speaker);
+        if (participantId === null) return;
+        // AGENTS §7: caption text and names are never logged.
+        notifyExtension({
+          type: 'meet.caption',
+          ...(participantId === undefined ? {} : { participantId }),
+          text,
+          at,
+        });
+      });
+    }
   } else {
     stopMuteObserving?.();
     stopMuteObserving = null;
@@ -249,6 +306,10 @@ function updateSignalObservers(state: string): void {
     stopSpeakerObserving = null;
     stopRosterWatching?.();
     stopRosterWatching = null;
+    marksWatchdog?.stop();
+    marksWatchdog = null;
+    stopCaptionObserving?.();
+    stopCaptionObserving = null;
   }
 }
 
@@ -374,5 +435,7 @@ window.addEventListener('beforeunload', () => {
   stopMuteObserving?.();
   stopSpeakerObserving?.();
   stopRosterWatching?.();
+  marksWatchdog?.stop();
+  stopCaptionObserving?.();
   stopObserving?.();
 });

@@ -60,6 +60,8 @@ export function workerTasks(deps: {
   llm?: LlmProvider | null;
   /** Batch STT for the post-meeting pass (S3-04); null keeps the live transcript. */
   batchStt?: SttBatchProvider | null;
+  /** ADR-0015: add caption lines where the audio lost the words (`CAPTION_COMPLETENESS`). */
+  captionCompleteness?: boolean;
   /** ADR-0013 calendar sync; absent turns the job into a no-op. */
   calendar?: {
     google: { clientId: string; clientSecret: string } | null;
@@ -75,7 +77,12 @@ export function workerTasks(deps: {
       batch: batchStt !== null,
       suggestFolders: (deps.llm ?? null) !== null,
     }),
-    retranscribeTask({ db: deps.db, bucket: deps.bucket, stt: batchStt }),
+    retranscribeTask({
+      db: deps.db,
+      bucket: deps.bucket,
+      stt: batchStt,
+      captionCompleteness: deps.captionCompleteness === true,
+    }),
     suggestFolderTask({ db: deps.db, llm: deps.llm ?? null }),
     calendarSyncTask({
       db: deps.db,
@@ -135,6 +142,7 @@ export async function runWorker(options: {
   queueSampleMs?: number;
   llm?: LlmProvider | null;
   batchStt?: SttBatchProvider | null;
+  captionCompleteness?: boolean;
   calendar?: {
     google: { clientId: string; clientSecret: string } | null;
     sealingKeys: SealingKey[];
@@ -150,6 +158,7 @@ export async function runWorker(options: {
       bucket: options.bucket,
       llm: options.llm ?? null,
       batchStt: options.batchStt ?? null,
+      captionCompleteness: options.captionCompleteness === true,
       ...(options.calendar !== undefined ? { calendar: options.calendar } : {}),
       ...(options.tools !== undefined ? { tools: options.tools } : {}),
     }),

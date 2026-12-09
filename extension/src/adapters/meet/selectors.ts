@@ -316,3 +316,37 @@ export function queryWithFallbacks(
 export function matchesAny(container: ParentNode, descriptor: SelectorDescriptor): boolean {
   return queryWithFallbacks(container, descriptor).element !== null;
 }
+
+/**
+ * Meet live captions (ADR-0015). **[Verify] every selector in a live 3+ person call before turning
+ * on `MEET_CAPTIONS_ENABLED`** (TRANSCRIPTION_REMAINING_PLAN.md part C step 1): none of these was
+ * checked against today's Meet. They are written from the accessible structure Meet is expected to
+ * expose (a captions region, one block per speaker turn with a name and a text part), with class
+ * names as later fallbacks. Record the date and findings here when checked.
+ */
+export const CAPTION_SELECTORS = {
+  region: {
+    id: 'captions.region',
+    description: 'The live captions area at the bottom of the call',
+    selectors: ['[role="region"][aria-label*="Captions" i]', 'div[jsname="dsyhDe"]', 'div.a4cQT'],
+    required: false,
+  },
+  line: {
+    id: 'captions.line',
+    description: 'One speaker turn inside the captions area',
+    selectors: ['div.nMcdL', 'div[class*="caption" i] > div', ':scope > div > div'],
+    required: false,
+  },
+  speaker: {
+    id: 'captions.speaker',
+    description: "The speaker's name in a caption turn",
+    selectors: ['div.KcIKyf', 'span.NWpY1d', 'img + div', '[data-self-name]'],
+    required: false,
+  },
+  text: {
+    id: 'captions.text',
+    description: 'The spoken text in a caption turn',
+    selectors: ['div.bh44bd', 'div.ygicle', 'span[jsname]'],
+    required: false,
+  },
+} as const satisfies Record<string, SelectorDescriptor>;

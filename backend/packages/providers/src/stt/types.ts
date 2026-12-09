@@ -20,6 +20,12 @@ export interface SttResult {
   /** Provider-reported language, e.g. "hi" or "en"; undefined when not reported. */
   language?: string;
   words?: SttWord[];
+  /**
+   * For a final result: true when the provider detected the end of the speaker's utterance, false
+   * when more finals of the same utterance follow. Undefined when the provider does not say (each
+   * final is then a whole utterance).
+   */
+  speechFinal?: boolean;
 }
 
 /**
@@ -47,6 +53,8 @@ export interface SttStreamHandlers {
   onClosed(reason: string): void;
   /** A vocabulary update was refused; the stream keeps its previous terms. `code` is the vendor's. */
   onKeytermsRejected?(code: string): void;
+  /** The provider saw a gap after the last word: the open utterance is complete. */
+  onUtteranceEnd?(): void;
 }
 
 /**

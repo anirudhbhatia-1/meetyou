@@ -40,8 +40,17 @@ export function nameKeyterms(displayName: string): string[] {
   return given.length > 1 && first.length >= MIN_FIRST_NAME ? [name, first] : [name];
 }
 
-/** Glossary first, then each name's terms in the order people were seen, without repeats. */
-export function sessionKeyterms(glossary: readonly string[], names: Iterable<string>): string[] {
+/** In a very large call, only the names of the people seen most recently are kept. */
+export const MAX_KEYTERM_PEOPLE = 25;
+
+/**
+ * Names first, then `rest`, without repeats (docs/TRANSCRIPTION_SCALE_PLAN.md step 6). Providers
+ * trim the list from the end (`keytermsWithinBudget`, 50 terms), so the people actually in the
+ * call must come first: with 10 people, a glossary and an invite, late joiners' names used to fall
+ * off. `rest` is ordered by what to keep longest (invite names, their companies, then the
+ * glossary). Past `MAX_KEYTERM_PEOPLE` names, the most recently seen are kept.
+ */
+export function sessionKeyterms(rest: readonly string[], names: Iterable<string>): string[] {
   const out: string[] = [];
   const seen = new Set<string>();
   const add = (term: string): void => {
@@ -50,8 +59,9 @@ export function sessionKeyterms(glossary: readonly string[], names: Iterable<str
     seen.add(key);
     out.push(term);
   };
-  for (const term of glossary) add(term);
-  for (const name of names) for (const term of nameKeyterms(name)) add(term);
+  const people = [...names].slice(-MAX_KEYTERM_PEOPLE);
+  for (const name of people) for (const term of nameKeyterms(name)) add(term);
+  for (const term of rest) add(term);
   return out;
 }
 
@@ -63,8 +73,9 @@ const MAX_INVITE_NAMES = 12;
 const MAX_INVITE_COMPANIES = 4;
 
 /**
- * ADR-0013: the glossary plus the calendar invite's people (their names, or the name part of the
- * email) and their companies (from work email domains), so names are right before anyone speaks.
+ * ADR-0013: the calendar invite's people (their names, or the name part of the email) and their
+ * companies (from work email domains), then the glossary, so names are right before anyone speaks.
+ * The glossary comes last so it is the first thing a provider trims (scale plan step 6).
  */
 export function calendarKeyterms(
   glossary: readonly string[],

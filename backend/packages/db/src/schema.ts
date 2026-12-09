@@ -200,7 +200,7 @@ export interface TranscriptSegmentsTable extends Audit {
   text: string;
   rawText: string;
   language: string;
-  source: 'live' | 'batch';
+  source: 'live' | 'batch' | 'caption';
   words: ColumnType<unknown, string | null, string | null> | null;
   flags: Generated<('echo' | 'low_confidence')[]>;
 }
@@ -334,6 +334,16 @@ export interface SpeakerSignalsTable extends Audit {
   atMs: BigIntColumn;
 }
 
+/** `0013_caption_signals.sql`: Meet caption lines, a naming and completeness signal (ADR-0015). */
+export interface CaptionSignalsTable extends Audit {
+  id: string;
+  workspaceId: string;
+  meetingId: string;
+  externalId: string | null;
+  atMs: BigIntColumn;
+  text: string;
+}
+
 /** `0006_exports.sql`: "Download all my data" (S3-11, FR-SET-04). */
 export interface ExportsTable extends Audit {
   id: string;
@@ -402,6 +412,7 @@ export interface Database {
   meetingQuestions: MeetingQuestionsTable;
   exports: ExportsTable;
   speakerSignals: SpeakerSignalsTable;
+  captionSignals: CaptionSignalsTable;
   productEvents: ProductEventsTable;
   refreshTokenFamilies: RefreshTokenFamiliesTable;
   refreshTokens: RefreshTokensTable;

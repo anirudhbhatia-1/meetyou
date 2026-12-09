@@ -15,6 +15,8 @@ export const WorkerEnv = z.object({
   /** S3-04 batch pass after the first notes: paid STT minutes, so off unless set (with
    * STT_PROVIDER and its key). */
   BATCH_TRANSCRIPTION: z.enum(['off', 'on']).default('off'),
+  /** ADR-0015: add Meet caption lines where the audio lost the words. Off until the UI marks them. */
+  CAPTION_COMPLETENESS: z.enum(['off', 'on']).default('off'),
   /** ADR-0013 calendar sync: the Google OAuth client and the token sealing keys (Key Vault).
    * All three or the sync job does nothing. */
   GOOGLE_CLIENT_ID: z.string().min(1).optional(),

@@ -416,7 +416,7 @@ describe('gateway failover keeps live names in the keyterms', () => {
       await second.until((m) => m.some((x) => x.type === 'ready'));
       second.send('them', 100, 199);
       await second.until(() => second.ack('them') === 199);
-      expect(opened[0]).toEqual(['Minutes', 'Neha']);
+      expect(opened[0]).toEqual(['Neha', 'Minutes']);
       second.socket.close();
       // Each instance adds its own part: A on its graceful drain, B on disconnect (S5-H3).
       await vi.waitFor(async () => {
@@ -703,6 +703,11 @@ describe('production stream path (JWT + Postgres, S2-04/S2-05/S2-07)', () => {
         },
         { type: 'speaker.active', sessionId, participantId: 'meet-1', at: 200 },
         { type: 'speaker.active', sessionId, participantId: 'meet-1', at: 200 },
+        // ADR-0015: caption lines are stored as signals; a resend is the same line.
+        { type: 'caption.observed', sessionId, participantId: 'meet-1', text: 'haan', at: 250 },
+        { type: 'caption.observed', sessionId, participantId: 'meet-1', text: 'haan', at: 250 },
+        { type: 'caption.observed', sessionId, text: 'kaun bola', at: 260 },
+        { type: 'caption.observed', sessionId, text: '   ', at: 270 },
         {
           type: 'participant.joined',
           sessionId,
@@ -722,7 +727,9 @@ describe('production stream path (JWT + Postgres, S2-04/S2-05/S2-07)', () => {
         .map(([line]) => JSON.parse(String(line)) as Record<string, unknown>)
         .find((line) => line.message === 'stream.ended');
       logged.mockRestore();
-      expect(ended).toMatchObject({ sttFinalCount: 3 });
+      expect(ended).toMatchObject({ sttFinalCount: 3, remoteSegmentCount: 3 });
+      expect(ended?.speakerMarkCount).toBeGreaterThanOrEqual(1);
+      expect(ended?.speakerNameCount).toBe(2);
       expect(ended?.sttFinalP95Ms).toEqual(expect.any(Number));
       expect(ended?.ackLagP95Ms).toEqual(expect.any(Number));
 
@@ -732,8 +739,9 @@ describe('production stream path (JWT + Postgres, S2-04/S2-05/S2-07)', () => {
 
       expect(opened[0]?.keyterms).toEqual(['Minutes']);
       expect(opened[0]?.language).toBe('english');
-      // Names seen in the call reach the open stream as vocabulary updates (glossary first).
-      expect(updates.at(-1)).toEqual(['Minutes', 'Neha', 'Neha K']);
+      // Names seen in the call reach the open stream as vocabulary updates (names first, the
+      // glossary last: providers trim from the end, scale plan step 6).
+      expect(updates.at(-1)).toEqual(['Neha', 'Neha K', 'Minutes']);
       const rows = await env.db.inWorkspace(workspaceId, async (tx) => ({
         segments: await tx
           .selectFrom('transcriptSegments')
@@ -751,6 +759,11 @@ describe('production stream path (JWT + Postgres, S2-04/S2-05/S2-07)', () => {
           .select(['displayName', 'externalId'])
           .execute(),
         signals: await tx.selectFrom('speakerSignals').select(['externalId', 'atMs']).execute(),
+        captions: await tx
+          .selectFrom('captionSignals')
+          .select(['externalId', 'atMs', 'text'])
+          .orderBy('atMs')
+          .execute(),
         audio: await tx
           .selectFrom('audioAssets')
           .select(['lane', 'storageKey', 'durationMs', 'deleteAfter'])
@@ -767,6 +780,10 @@ describe('production stream path (JWT + Postgres, S2-04/S2-05/S2-07)', () => {
       ]);
       expect(rows.participants).toEqual([{ displayName: 'Neha K', externalId: 'meet-1' }]);
       expect(rows.signals).toEqual([{ externalId: 'meet-1', atMs: 200 }]);
+      expect(rows.captions).toEqual([
+        { externalId: 'meet-1', atMs: 250, text: 'haan' },
+        { externalId: null, atMs: 260, text: 'kaun bola' },
+      ]);
       expect(rows.segments).toEqual([
         { text: 'line 1', meetingId, lane: 'them' },
         { text: 'line 2', meetingId, lane: 'them' },

@@ -51,8 +51,15 @@ describe('live remote labels', () => {
     expect(evidence.nameFor(1100, 3800)).toBeUndefined();
     evidence.observeSpeaker('a', 3500);
     expect(evidence.nameFor(1100, 3800)).toBe(asha.displayName);
-    evidence.observeSpeaker('a', 6600);
-    expect(evidence.nameFor(1100, 6900)).toBeUndefined();
+    // One missed heartbeat (marks 4.4 s apart) keeps the name; more than 4.5 s does not.
+    evidence.observeSpeaker('a', 7900);
+    expect(evidence.nameFor(1100, 8200)).toBe(asha.displayName);
+    evidence.observeSpeaker('a', 12_500);
+    expect(evidence.nameFor(1100, 12_800)).toBeUndefined();
+    // A second person marked inside the line still removes the name.
+    evidence.observeName('r', ravi.displayName);
+    evidence.observeSpeaker('r', 2_000);
+    expect(evidence.nameFor(1100, 8200)).toBeUndefined();
   });
 
   it('displays reused numbers without carrying names across a reconnect', () => {

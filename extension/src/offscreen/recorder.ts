@@ -76,6 +76,8 @@ export interface Recorder {
     participants: readonly { participantId: string; displayName: string }[],
     shownAt: number,
   ): void;
+  /** A settled Meet caption line (ADR-0015) becomes `caption.observed`; rate-limited. */
+  noteCaption(participantId: string | undefined, text: string, shownAt: number): void;
   /**
    * Stops capture now. `drained` settles once the buffered audio reached the gateway (or the
    * deadline passed); the offscreen document stays open until then.
@@ -274,6 +276,7 @@ export async function startRecorder(options: {
     const delay = Math.min(Math.max(0, Date.now() - shownAt), MAX_SIGNAL_DELAY_MS);
     return Math.max(0, Math.round(capture.nowMs() - delay));
   };
+  let captionTimes: number[] = [];
   /** `participant.joined` the first time a participant is seen, or when their name changes. */
   const noteJoined = (participantId: string, displayName: string, at: number): void => {
     if (!speakerEvidence.observeName(participantId, displayName)) return;
@@ -401,6 +404,22 @@ export async function startRecorder(options: {
       const at = sessionAt(shownAt);
       for (const p of participants) noteJoined(p.participantId, p.displayName, at);
     },
+    noteCaption(participantId, text, shownAt) {
+      // Nothing about the call is kept while the user paused the recording.
+      if (paused) return;
+      const now = Date.now();
+      // At most MAX_CAPTIONS_PER_SECOND lines a second reach the gateway (remaining plan C2).
+      captionTimes = captionTimes.filter((t) => now - t < 1_000);
+      if (captionTimes.length >= MAX_CAPTIONS_PER_SECOND) return;
+      captionTimes.push(now);
+      emit({
+        type: 'caption.observed',
+        sessionId,
+        ...(participantId === undefined ? {} : { participantId }),
+        text,
+        at: sessionAt(shownAt),
+      });
+    },
     setMicMuted(muted) {
       if (muted === micMuted) return;
       micMuted = muted;
@@ -445,6 +464,9 @@ export async function startRecorder(options: {
     },
   };
 }
+
+/** Caption lines sent to the gateway per second at most (a stuck caption area must not flood it). */
+const MAX_CAPTIONS_PER_SECOND = 5;
 
 /** A signal older than this is dated as if it just happened (clock skew, a stuck queue). */
 const MAX_SIGNAL_DELAY_MS = 5_000;

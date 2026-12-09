@@ -1,0 +1,71 @@
+import type { SttResult } from '@meetyou/providers';
+
+/**
+ * Longest utterance held before it is stored anyway: a monologue must not stay invisible in the
+ * side panel or unsaved if the provider never signals its end.
+ */
+export const MAX_UTTERANCE_MS = 15_000;
+/** A held utterance is stored this long after its last final if no end signal came. */
+export const UTTERANCE_FLUSH_MS = 3_000;
+
+/**
+ * Joins the finals of one utterance (docs/TRANSCRIPTION_SCALE_PLAN.md step 1). Deepgram can send
+ * several `is_final` results before `speech_final` (developers.deepgram.com/docs/understand-
+ * endpointing-interim-results, checked 2026-12-09). Stored separately, each piece needed its own
+ * speaker evidence and pieces under 600 ms could never be named, so a sentence is stored whole.
+ * A final that does not say (`speechFinal` undefined) is a whole utterance, as before.
+ */
+export class UtteranceBuffer {
+  #parts: SttResult[] = [];
+
+  /** Adds a final result; returns the utterance to store now, or null while it is still open. */
+  add(result: SttResult): SttResult | null {
+    this.#parts.push(result);
+    const held = this.peek();
+    if (
+      result.speechFinal !== false ||
+      (held !== null && held.endMs - held.startMs >= MAX_UTTERANCE_MS)
+    ) {
+      return this.flush();
+    }
+    return null;
+  }
+
+  /** The utterance held so far, or null; not removed. */
+  peek(): SttResult | null {
+    return merge(this.#parts);
+  }
+
+  /** Removes and returns the held utterance (end signal, timeout, stream close). */
+  flush(): SttResult | null {
+    const merged = merge(this.#parts);
+    this.#parts = [];
+    return merged;
+  }
+}
+
+function merge(parts: readonly SttResult[]): SttResult | null {
+  const [first] = parts;
+  if (first === undefined) return null;
+  if (parts.length === 1) return { ...first, speechFinal: true };
+  const languages = new Map<string, number>();
+  for (const part of parts) {
+    if (part.language !== undefined) {
+      languages.set(part.language, (languages.get(part.language) ?? 0) + 1);
+    }
+  }
+  const language = [...languages].sort((a, b) => b[1] - a[1])[0]?.[0];
+  const words = parts.flatMap((part) => part.words ?? []);
+  return {
+    final: true,
+    speechFinal: true,
+    text: parts
+      .map((part) => part.text.trim())
+      .filter((text) => text !== '')
+      .join(' '),
+    startMs: Math.min(...parts.map((part) => part.startMs)),
+    endMs: Math.max(...parts.map((part) => part.endMs)),
+    ...(language !== undefined ? { language } : {}),
+    ...(parts.some((part) => part.words !== undefined) ? { words } : {}),
+  };
+}
