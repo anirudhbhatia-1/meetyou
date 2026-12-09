@@ -7,6 +7,11 @@ import type { SttResult } from '@meetyou/providers';
 export const MAX_UTTERANCE_MS = 15_000;
 /** A held utterance is stored this long after its last final if no end signal came. */
 export const UTTERANCE_FLUSH_MS = 3_000;
+/**
+ * A pause this long between two finals starts a new line. Same as Deepgram's `utterance_end_ms`
+ * (1000 ms), so a line ends where `UtteranceEnd` would end it even when that message is late.
+ */
+export const UTTERANCE_GAP_MS = 1_000;
 
 /**
  * Joins the finals of one utterance (docs/TRANSCRIPTION_SCALE_PLAN.md step 1). Deepgram can send
@@ -14,20 +19,34 @@ export const UTTERANCE_FLUSH_MS = 3_000;
  * endpointing-interim-results, checked 2026-12-09). Stored separately, each piece needed its own
  * speaker evidence and pieces under 600 ms could never be named, so a sentence is stored whole.
  * A final that does not say (`speechFinal` undefined) is a whole utterance, as before.
+ *
+ * `speech_final` does not close a line (2026-12-09): it fires after only `endpointing` (300 ms) of
+ * silence, so in staging calls every line still ended under 5 s, mid-sentence. A line ends at
+ * `UtteranceEnd` (1 s word gap, flushed by the session), a 1 s gap between finals, the length
+ * limit, or quiet (UTTERANCE_FLUSH_MS).
  */
 export class UtteranceBuffer {
   #parts: SttResult[] = [];
 
-  /** Adds a final result; returns the utterance to store now, or null while it is still open. */
+  /**
+   * Adds a final result; returns a finished utterance to store now, or null. After a pause the
+   * earlier utterance is returned and `result` stays held as the start of the next one.
+   */
   add(result: SttResult): SttResult | null {
-    this.#parts.push(result);
-    const held = this.peek();
-    if (
-      result.speechFinal !== false ||
-      (held !== null && held.endMs - held.startMs >= MAX_UTTERANCE_MS)
-    ) {
+    if (result.speechFinal === undefined) {
+      // Providers without utterance ends: each final is whole (anything held goes with it).
+      this.#parts.push(result);
       return this.flush();
     }
+    const before = this.peek();
+    if (before !== null && result.startMs - before.endMs >= UTTERANCE_GAP_MS) {
+      const done = this.flush();
+      this.#parts.push(result);
+      return done;
+    }
+    this.#parts.push(result);
+    const held = this.peek();
+    if (held !== null && held.endMs - held.startMs >= MAX_UTTERANCE_MS) return this.flush();
     return null;
   }
 

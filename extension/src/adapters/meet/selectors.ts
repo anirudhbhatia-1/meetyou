@@ -328,7 +328,14 @@ export const CAPTION_SELECTORS = {
   region: {
     id: 'captions.region',
     description: 'The live captions area at the bottom of the call',
-    selectors: ['[role="region"][aria-label*="Captions" i]', 'div[jsname="dsyhDe"]', 'div.a4cQT'],
+    // 2026-12-09: region and jsname "tgaKEf" from public caption readers, checked live by one on
+    // 2026-12-04 (github.com/Mujaina/meet-selectors). [Verify] in our first live call.
+    selectors: [
+      '[role="region"][aria-label*="Captions" i]',
+      'div[jsname="tgaKEf"]',
+      'div[jsname="dsyhDe"]',
+      'div.a4cQT',
+    ],
     required: false,
   },
   line: {
@@ -340,13 +347,15 @@ export const CAPTION_SELECTORS = {
   speaker: {
     id: 'captions.speaker',
     description: "The speaker's name in a caption turn",
-    selectors: ['div.KcIKyf', 'span.NWpY1d', 'img + div', '[data-self-name]'],
+    // `.NWpY1d` confirmed live 2026-12-04 by the same public reader; the others are older.
+    selectors: ['.NWpY1d', 'div.KcIKyf', '.zs7s8d', 'img + div', '[data-self-name]'],
     required: false,
   },
   text: {
     id: 'captions.text',
     description: 'The spoken text in a caption turn',
-    selectors: ['div.bh44bd', 'div.ygicle', 'span[jsname]'],
+    // `.ygicle` confirmed live 2026-12-04 by the same public reader; the others are older.
+    selectors: ['.ygicle', 'div.bh44bd', '.iTTPOb', '.VbkSUe', 'span[jsname]'],
     required: false,
   },
 } as const satisfies Record<string, SelectorDescriptor>;

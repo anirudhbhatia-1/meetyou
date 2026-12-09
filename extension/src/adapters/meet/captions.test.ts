@@ -64,7 +64,16 @@ describe('readCaptionTurns', () => {
     expect(readCaptionTurns(el({}))).toEqual([]);
   });
 
-  it('stays off until the selectors are checked in a live call', () => {
-    expect(MEET_CAPTIONS_ENABLED).toBe(false);
+  it('reads the selectors confirmed in a live Meet on 2026-12-04 first', () => {
+    const line = el({
+      '.NWpY1d': [el({}, 'Gaurav')],
+      '.ygicle': [el({}, 'haan main sun raha hoon')],
+    });
+    const region = el({ 'div.nMcdL': [line] });
+    const page = el({ 'div[jsname="tgaKEf"]': [region] });
+    expect(readCaptionTurns(page).map(({ speaker, text }) => ({ speaker, text }))).toEqual([
+      { speaker: 'Gaurav', text: 'haan main sun raha hoon' },
+    ]);
+    expect(MEET_CAPTIONS_ENABLED).toBe(true);
   });
 });

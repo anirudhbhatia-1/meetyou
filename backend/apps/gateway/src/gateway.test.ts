@@ -359,8 +359,11 @@ describe('gateway end to end', () => {
     expect(store.segments.map((s) => [s.text, s.startMs, s.endMs])).toEqual([
       ['kal ka release Friday hai', 100, 1_500],
     ]);
-    // A final with speech_final is stored at once.
+    // speech_final alone does not end a line (300 ms pauses split sentences); UtteranceEnd does.
     h.onResult({ final: true, speechFinal: true, text: 'theek hai', startMs: 2_000, endMs: 2_600 });
+    await new Promise((r) => setTimeout(r, 30));
+    expect(store.segments).toHaveLength(1);
+    h.onUtteranceEnd?.();
     for (let i = 0; i < 100 && store.segments.length < 2; i++) {
       await new Promise((r) => setTimeout(r, 10));
     }
@@ -406,6 +409,10 @@ describe('gateway end to end', () => {
     );
     logged.mockRestore();
     expect(lines.find((line) => line.message === 'speakers.no_marks')).toMatchObject({
+      remoteSegmentCount: NO_MARKS_MIN_SEGMENTS,
+    });
+    // No participant name reached the gateway either: the roster is missing too.
+    expect(lines.find((line) => line.message === 'speakers.no_participants')).toMatchObject({
       remoteSegmentCount: NO_MARKS_MIN_SEGMENTS,
     });
     expect(lines.find((line) => line.message === 'stream.ended')).toMatchObject({

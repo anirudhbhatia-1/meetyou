@@ -56,8 +56,12 @@ export function retranscribeJobKey(meetingId: string): string {
   return jobKey(MEETING_RETRANSCRIBE, meetingId, 1);
 }
 
-/** Short meetings gain little from a second pass (ARCHITECTURE §22 cost levers). */
-export const MIN_BATCH_MS = 2 * 60 * 1000;
+/**
+ * Very short recordings gain little from a second pass (ARCHITECTURE §22 cost levers). Was 2 min;
+ * lowered 2026-12-09 because tester calls of 1–2 minutes never got speaker names or the whole-
+ * sentence pass. A 30 s pass costs well under a cent.
+ */
+export const MIN_BATCH_MS = 30 * 1000;
 
 const LANES: readonly Lane[] = ['me', 'them'];
 const log = createLogger('batch');

@@ -6,8 +6,8 @@ pointer to where the full detail lives — the linked document stays the source 
 
 | Field | Value |
 |---|---|
-| Last updated | 2026-12-09 (Gaurav, Google Antigravity, merged main 29db395 into PR #10) |
-| Updated by | Gaurav (Google Antigravity) |
+| Last updated | 2026-12-09 (Anirudh, Claude Code, fixes from the friend's staging test) |
+| Updated by | Anirudh (Claude Code) |
 | Repository | [anirudhbhatia-1/meetyou](https://github.com/anirudhbhatia-1/meetyou) — branches `main`, `anirudh`, `Gauravbro` |
 | Current stage | **Stage 4** complete in code; 2026-11-09 audit fixes landed; Stage-5 hardening planned (AUDIT §4); real Chrome/Meet checks pending (§7) |
 
@@ -208,6 +208,37 @@ Gaurav's S3-07..S3-11 — Gaurav should not start them).** **Stage 4 is complete
 ## 9. Session log
 
 Newest first. One entry per working session (either person).
+
+### 2026-12-09 — Anirudh (Claude Code) — Fixes from the tester's staging calls
+
+Staging data (counts and durations only) from the tester's three calls on 8–9 Dec showed lines
+never longer than 5 s, an 85-minute call stuck in "recording" with no mic audio, and a call with
+remote speech but no participants. Fixed:
+
+- **Whole sentences.** `speech_final` (300 ms of silence) no longer ends a line; the gateway ends
+  it at `UtteranceEnd`, a 1 s gap between finals, 3 s of quiet or 15 s (`utterance.ts`).
+- **Recordings that never end.** Stop waits up to 10 s to send queued audio before `end`; with a
+  backlog `end` was never sent and the meeting stayed "recording" with no notes or batch pass.
+  The gateway now ends a session that streamed and then had no client for 30 min
+  (`ABANDONED_END_MS`, `StreamSession.endAbandoned`, log `stream.abandoned_ended`), dated at the
+  last activity. Not covered: a gateway restart in that window (sessions live in memory). The two
+  meetings already stuck (2 Dec, 8 Dec) are not changed by this; they need a manual end.
+- **Remote speech, nobody on the roster.** Extension event `participants_missing`
+  (`remoteLines`, `secondsInCall`) after 5 remote lines with an empty roster; gateway log
+  `speakers.no_participants`. The cause (Meet tile names not found) still needs a live check.
+- **No mic audio.** `recording_started` now carries `mic` and `meetMuted`; gateway logs
+  `lane.me_missing` when a call has 60 s+ of remote audio and no `me` audio. Root cause of the
+  85-minute call unknown (no mic, or Meet's mute read as muted throughout); Gaurav's `7cfc6c2`
+  mute and self-tile fixes are now in this build.
+- **Batch pass on short calls.** `MIN_BATCH_MS` 2 min → 30 s; no tester call had a batch pass.
+- **Meet captions on** (`MEET_CAPTIONS_ENABLED = true`, ADR-0015 point 4 amended) with selectors
+  a public reader confirmed live on 2026-12-04. Names overlapping and off-screen speakers when the
+  user has captions on. `CAPTION_COMPLETENESS` stays off until the "from captions" UI exists.
+- **Meeting delete.** Deleting a meeting with cited notes failed on the citations foreign key
+  (three dead jobs since 5 Dec, the earlier smoke failure). Citations are deleted first now.
+
+Gaurav: please review the adapter parts (caption selectors, roster report) and the API-facing
+event props.
 
 ### 2026-12-09 — Anirudh (Codex) — Ten-person transcript verification
 

@@ -35,6 +35,23 @@ describe('product analytics events (PRD §19.6)', () => {
     }
   });
 
+  it('accepts the participants-missing event with counts only', () => {
+    expect(
+      ProductEvent.safeParse({
+        name: 'participants_missing',
+        at,
+        props: { remoteLines: 6, secondsInCall: 72 },
+      }).success,
+    ).toBe(true);
+    expect(
+      ProductEvent.safeParse({
+        name: 'participants_missing',
+        at,
+        props: { remoteLines: 6, secondsInCall: 72, displayName: 'Neha' },
+      }).success,
+    ).toBe(false);
+  });
+
   it('rejects free text, extra fields and unknown events', () => {
     const bad = [
       { name: 'summary_opened', at, props: { meetingId: 'Weekly sync with Rahul' } },

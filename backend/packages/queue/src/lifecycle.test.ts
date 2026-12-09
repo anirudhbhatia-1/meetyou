@@ -422,6 +422,60 @@ describe('Data lifecycle & retention jobs (S2-10, PRD FR-SET-01..03, ARCHITECTUR
             text: 'Important note',
           })
           .execute();
+
+        // Notes cite a segment: the delete must remove citations before segments (2026-12-05).
+        const segmentId = id('seg');
+        await tx
+          .insertInto('transcriptSegments')
+          .values({
+            id: segmentId,
+            workspaceId: a.workspaceId,
+            meetingId,
+            lane: 'me',
+            startMs: 0,
+            endMs: 100,
+            text: 'hi',
+            rawText: 'hi',
+            language: 'en',
+            source: 'live',
+          })
+          .execute();
+        const summaryId = id('sum');
+        await tx
+          .insertInto('summaries')
+          .values({
+            id: summaryId,
+            workspaceId: a.workspaceId,
+            meetingId,
+            version: 1,
+            template: 'general',
+            language: 'en',
+            model: 't',
+            status: 'ready',
+          })
+          .execute();
+        const itemId = id('itm');
+        await tx
+          .insertInto('summaryItems')
+          .values({
+            id: itemId,
+            workspaceId: a.workspaceId,
+            meetingId,
+            summaryId,
+            kind: 'decision',
+            text: 'x',
+          })
+          .execute();
+        await tx
+          .insertInto('citations')
+          .values({
+            id: id('cit'),
+            workspaceId: a.workspaceId,
+            meetingId,
+            summaryItemId: itemId,
+            segmentId,
+          })
+          .execute();
       });
 
       const { requestId } = await env.db.inWorkspace(a.workspaceId, (tx) =>

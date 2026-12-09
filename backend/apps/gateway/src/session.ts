@@ -50,6 +50,10 @@ export const STT_DOWN_AFTER_FAILURES = 3;
 const RECEIVING_WINDOW_MS = 5_000;
 /** This many remote lines with no speaking mark at all is logged as a likely Meet DOM change. */
 export const NO_MARKS_MIN_SEGMENTS = 20;
+/** Remote lines with no participant name at all before `speakers.no_participants` is logged. */
+export const NO_PARTICIPANTS_MIN_SEGMENTS = 5;
+/** Remote audio length after which a call with no `me` audio at all is logged. */
+export const LANE_MISSING_AFTER_MS = 60_000;
 
 type SttHealth = 'ok' | 'degraded' | 'down';
 
@@ -122,6 +126,8 @@ export class StreamSession {
   readonly #writeFailed: Record<Lane, boolean> = { me: false, them: false };
   #idleTimer: ReturnType<typeof setTimeout> | null = null;
   #lastActivityAt = Date.now();
+  /** Audio frames arrived on this copy (a session that never streamed is not ended on abandon). */
+  #streamed = false;
   readonly #onEnded: (() => void) | undefined;
   readonly #onState: (patch: SessionPatch) => void;
   readonly #glossary: readonly string[];
@@ -398,6 +404,7 @@ export class StreamSession {
       return;
     }
     this.#meter.frame(frame.lane);
+    this.#streamed = true;
     this.#lastFrameAt[frame.lane] = Date.now();
 
     if (frame.seq > this.#sttUpTo[frame.lane]) {
@@ -618,6 +625,17 @@ export class StreamSession {
       speakerNameCount: this.#names.size,
       captionCount: this.#captionCount,
     });
+    if (usage.audioMs.me === 0 && usage.audioMs.them >= LANE_MISSING_AFTER_MS) {
+      // No mic audio at all in a real call: no mic, or Meet's mute read as muted throughout.
+      log('lane.me_missing', { sessionId: this.sessionId, audioMsThem: usage.audioMs.them });
+    }
+    if (this.#remoteSegmentCount >= NO_PARTICIPANTS_MIN_SEGMENTS && this.#names.size === 0) {
+      // Remote speech but Meet's roster never reached us: every remote line stays "Speaker N".
+      log('speakers.no_participants', {
+        sessionId: this.sessionId,
+        remoteSegmentCount: this.#remoteSegmentCount,
+      });
+    }
     if (this.#remoteSegmentCount >= NO_MARKS_MIN_SEGMENTS && this.#speakerMarkCount === 0) {
       log('speakers.no_marks', {
         sessionId: this.sessionId,
@@ -627,6 +645,43 @@ export class StreamSession {
     }
     if (this.#socket === socket) socket.close(1000, 'ended');
     this.#onEnded?.();
+  }
+
+  /**
+   * Ends a session whose client went away without `end`, so the meeting gets its notes and batch
+   * pass instead of staying "recording" forever (staging 2026-12-08: an 85-minute call). Happens
+   * when Stop times out with a backlog before `end` is sent, the browser closes, or the laptop
+   * sleeps. Audio the client never delivered stays in the extension's store (FR-CAP-08).
+   * The meeting ends at the last activity, not now. Returns whether it ended the meeting.
+   */
+  async endAbandoned(): Promise<boolean> {
+    if (this.#ended || this.#ending || this.#fenced || this.#socket !== null) return false;
+    if (!this.#streamed) return false;
+    this.#ending = true;
+    if (!(await this.#owns().catch(() => false))) {
+      this.#ending = false;
+      await this.fence();
+      return false;
+    }
+    this.#ended = true;
+    const endedAt = this.#lastActivityAt;
+    if (this.#idleTimer !== null) clearTimeout(this.#idleTimer);
+    this.#idleTimer = null;
+    this.#onState({ ended: true, endedAt });
+    await Promise.all(LANES.map((l) => this.#writeChunk(l, true)));
+    await this.#closeStt();
+    const usage = await this.#saveUsage();
+    this.#toSink('ended', (target) => this.#sink.ended(target, new Date(endedAt)));
+    await this.#sinkWrites;
+    log('stream.abandoned_ended', {
+      sessionId: this.sessionId,
+      audioMsMe: usage.audioMs.me,
+      audioMsThem: usage.audioMs.them,
+      idleMs: Date.now() - endedAt,
+      remoteSegmentCount: this.#remoteSegmentCount,
+    });
+    this.#onEnded?.();
+    return true;
   }
 
   /** Closes both lanes' provider streams; the next forwarded frame reopens them. */
@@ -772,15 +827,13 @@ export class StreamSession {
             const sentAt = timeline.sentAt(result.endMs);
             if (sentAt !== undefined) this.#sttFinalLatency.add(Date.now() - sentAt);
             const ready = utterance.add(result);
-            if (ready !== null) {
-              if (flushTimer !== null) clearTimeout(flushTimer);
-              flushTimer = null;
-              this.#storeFinal(lane, timeline, streamId, ready);
-              return;
-            }
-            // Held until the speaker pauses: the panel keeps showing it as live text meanwhile.
-            this.#sendInterim(lane, timeline, utterance.peek(), null);
+            if (ready !== null) this.#storeFinal(lane, timeline, streamId, ready);
             if (flushTimer !== null) clearTimeout(flushTimer);
+            flushTimer = null;
+            const held = utterance.peek();
+            if (held === null) return;
+            // Held until the speaker pauses: the panel keeps showing it as live text meanwhile.
+            this.#sendInterim(lane, timeline, held, null);
             flushTimer = setTimeout(flush, UTTERANCE_FLUSH_MS);
           },
           onUtteranceEnd: flush,
