@@ -525,6 +525,21 @@ async function startRecording(tabId: number | undefined, consent?: ConsentChoice
 }
 
 /** The Meet adapter's `meet.get-state` reply; null when no content script answered. */
+/** Tile counts from the adapter's reply (counts only), or nothing when it did not answer. */
+function rosterCountsFrom(
+  reply: unknown,
+): { tileCount: number; namedCount: number; selfCount: number } | Record<string, never> {
+  if (typeof reply !== 'object' || reply === null || !('rosterCounts' in reply)) return {};
+  const counts = reply.rosterCounts as Record<string, unknown> | null;
+  if (typeof counts !== 'object' || counts === null) return {};
+  const { tileCount, namedCount, selfCount } = counts;
+  const ok = (n: unknown): n is number =>
+    typeof n === 'number' && Number.isInteger(n) && n >= 0 && n <= 10_000;
+  return ok(tileCount) && ok(namedCount) && ok(selfCount)
+    ? { tileCount, namedCount, selfCount }
+    : {};
+}
+
 async function readMeetReply(tabId: number): Promise<unknown> {
   try {
     return (await chrome.tabs.sendMessage(tabId, { type: 'meet.get-state' })) as unknown;
@@ -1344,7 +1359,12 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         const key = `participants:${state.sessionId ?? ''}`;
         if (signalMissingReported.has(key)) return;
         signalMissingReported.add(key);
-        track('participants_missing', { remoteLines, secondsInCall });
+        const reply = state.tabId === null ? null : await readMeetReply(state.tabId);
+        track('participants_missing', {
+          remoteLines,
+          secondsInCall,
+          ...rosterCountsFrom(reply),
+        });
       });
       break;
     }

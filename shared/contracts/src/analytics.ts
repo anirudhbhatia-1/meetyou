@@ -37,7 +37,14 @@ export const ProductEvent = z.discriminatedUnion('name', [
   // probably changed and speaker names will stay generic (docs/TRANSCRIPTION_REMAINING_PLAN.md A).
   event('speaker_marks_missing', { remoteTiles: Count, secondsInCall: Count }),
   /** Remote speech transcribed but Meet's roster never showed anyone else (2026-12-09). */
-  event('participants_missing', { remoteLines: Count, secondsInCall: Count }),
+  event('participants_missing', {
+    remoteLines: Count,
+    secondsInCall: Count,
+    // Which step failed: tile elements found, people named from them, and how many read as self.
+    tileCount: Count.optional(),
+    namedCount: Count.optional(),
+    selfCount: Count.optional(),
+  }),
   event('recording_failed', {
     error: z.enum([
       'tab_capture_failed',

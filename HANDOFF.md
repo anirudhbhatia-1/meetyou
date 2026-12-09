@@ -237,7 +237,17 @@ remote speech but no participants. Fixed:
 - **Meeting delete.** Deleting a meeting with cited notes failed on the citations foreign key
   (three dead jobs since 5 Dec, the earlier smoke failure). Citations are deleted first now.
 
-Gaurav: please review the adapter parts (caption selectors, roster report) and the API-facing
+**No participants found (same day, second pass).** Cause not confirmed (needs a live Meet), but
+one way the code produces it is now closed and tested: with no participant ID on the page, a tile
+selector can match the layout block around everyone; read as one tile it took the first name and
+the user's own Reframe control, so the other person became "self" and the roster was empty. Such a
+block is now read person by person (`speaker-signal.ts`: `isGroupBlock`, `namedPeopleIn`,
+`personAround`), and a nested person's name or self control no longer counts for the outer tile
+(`metadata.ts`: `belongsToTile`). Caption speakers the tiles never showed join the roster under
+their name-derived ID. `participants_missing` now carries `tileCount`, `namedCount`, `selfCount`,
+so the next failure says which step broke.
+
+Gaurav: please review the adapter parts (caption selectors, group blocks, roster report) and the
 event props.
 
 ### 2026-12-09 — Anirudh (Codex) — Ten-person transcript verification

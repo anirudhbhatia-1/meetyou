@@ -12,6 +12,7 @@
 
 import { isSameDisplayName } from '../../account-storage.ts';
 import {
+  belongsToTile,
   cleanParticipantName,
   extractPeoplePanelParticipants,
   findParentParticipantTile,
@@ -55,10 +56,75 @@ export function nameHash(name: string): string {
   return hash.toString(16).padStart(8, '0');
 }
 
+/** Meet's own names for a tile's person: the "More options for <name>" label and `data-self-name`. */
+const STRONG_NAME_LABELS = PARTICIPANT_SELECTORS.tileNameLabel.selectors.filter(
+  (selector) => selector.includes('More options for') || selector === 'div[data-self-name]',
+);
+
+/** The different people named inside an element by Meet's own per-person labels. */
+function namedPeopleIn(element: Element): { displayName: string; isSelf: boolean }[] {
+  const people = new Map<string, { displayName: string; isSelf: boolean }>();
+  if (typeof element.querySelectorAll !== 'function') return [];
+  for (const selector of STRONG_NAME_LABELS) {
+    try {
+      for (const label of element.querySelectorAll(selector)) {
+        const selfAttr = label.getAttribute('data-self-name');
+        const cleaned = cleanParticipantName(selfAttr ?? label.getAttribute('aria-label'), {
+          tileLabel: true,
+        });
+        if (cleaned === null) continue;
+        const key = cleaned.name.toLowerCase();
+        const isSelf = cleaned.isSelf || selfAttr !== null || (people.get(key)?.isSelf ?? false);
+        people.set(key, { displayName: cleaned.name, isSelf });
+      }
+    } catch {
+      continue;
+    }
+  }
+  return [...people.values()];
+}
+
+/**
+ * A "tile" that holds several people is a layout block, not a participant: without Meet's
+ * participant ID on it, a tile selector (`div.oZRSLe`, the jscontroller, `data-allocation-id`) can
+ * match the block around everyone. Read as one tile it took the first name and the user's own
+ * controls, so the other person became "self" and the call had no remote participant (staging
+ * 2026-12-09). Such a block is read person by person instead.
+ */
+function isGroupBlock(tile: Element): boolean {
+  if (
+    tile.getAttribute('data-participant-id') !== null ||
+    tile.getAttribute('data-requested-participant-id') !== null
+  ) {
+    return false;
+  }
+  return namedPeopleIn(tile).length > 1;
+}
+
+const idFromName = (displayName: string): string =>
+  `p_${nameHash(displayName.toLowerCase().replace(/\s+/g, ' ').trim())}`;
+
+/** Inside a group block: the person whose own part of the page holds `element`, if it is clear. */
+function personAround(element: Element, block: Element): ActiveSpeakerInfo | null {
+  let current: Element | null = element;
+  while (current !== null) {
+    const people = namedPeopleIn(current);
+    if (people.length > 1) return null;
+    const [only] = people;
+    if (only !== undefined) {
+      return { participantId: idFromName(only.displayName), ...only };
+    }
+    if (current === block) return null;
+    current = current.parentElement ?? null;
+  }
+  return null;
+}
+
 /**
  * Extracts participant identity from a video tile element.
  */
 function extractTileIdentity(tile: Element): ActiveSpeakerInfo | null {
+  if (isGroupBlock(tile)) return null;
   // Participant IDs follow people for the call. Meet reassigns allocation IDs as people move.
   const participantId =
     tile.getAttribute('data-participant-id') ?? tile.getAttribute('data-requested-participant-id');
@@ -71,6 +137,8 @@ function extractTileIdentity(tile: Element): ActiveSpeakerInfo | null {
     try {
       const elements = tile.querySelectorAll(selector);
       for (const labelEl of elements) {
+        // A wrapper tile must not take the name of a participant nested inside it.
+        if (!belongsToTile(tile, labelEl)) continue;
         const raw =
           labelEl.getAttribute('data-self-name') ??
           labelEl.getAttribute('aria-label') ??
@@ -157,7 +225,12 @@ export function detectActiveSpeakers(
         }
 
         const tile = findParentParticipantTile(el);
-        const identity = tile !== null ? extractTileIdentity(tile) : extractTileIdentity(el);
+        const identity =
+          tile === null
+            ? extractTileIdentity(el)
+            : isGroupBlock(tile)
+              ? personAround(el, tile)
+              : extractTileIdentity(tile);
 
         if (identity !== null && !seenIds.has(identity.participantId)) {
           seenIds.add(identity.participantId);
@@ -210,11 +283,25 @@ export function detectParticipantTiles(
   return applySelfDisplayNameFallback(collectRoster(container, panel), options?.selfDisplayName);
 }
 
+/** How many elements any tile selector matches (diagnostics; 0 means Meet changed its tiles). */
+export function tileElementCount(container: ParentNode): number {
+  const seen = new Set<Element>();
+  for (const selector of SPEAKER_SELECTORS.participantTile.selectors) {
+    try {
+      for (const tile of container.querySelectorAll(selector)) seen.add(tile);
+    } catch {
+      continue;
+    }
+  }
+  return seen.size;
+}
+
 function collectRoster(
   container: ParentNode,
   panel: ReturnType<typeof extractPeoplePanelParticipants>,
 ): ActiveSpeakerInfo[] {
   const people = new Map<string, ActiveSpeakerInfo>();
+  const groupBlocks: Element[] = [];
   for (const selector of SPEAKER_SELECTORS.participantTile.selectors) {
     try {
       for (const tile of container.querySelectorAll(selector)) {
@@ -222,6 +309,10 @@ function collectRoster(
           typeof tile.closest === 'function' &&
           PARTICIPANT_SELECTORS.peoplePanelList.selectors.some((row) => tile.closest(row))
         ) {
+          continue;
+        }
+        if (isGroupBlock(tile)) {
+          groupBlocks.push(tile);
           continue;
         }
         const identity = extractTileIdentity(tile);
@@ -232,6 +323,21 @@ function collectRoster(
       }
     } catch {
       continue;
+    }
+  }
+  // People only found inside a group block: one entry each, unless a real tile already has them.
+  for (const block of groupBlocks) {
+    for (const person of namedPeopleIn(block)) {
+      const name = person.displayName.toLowerCase();
+      const known = [...people.values()].find((p) => p.displayName?.toLowerCase() === name);
+      if (known !== undefined) {
+        if (person.isSelf && !known.isSelf) {
+          people.set(known.participantId, { ...known, isSelf: true });
+        }
+        continue;
+      }
+      const participantId = idFromName(person.displayName);
+      people.set(participantId, { participantId, ...person });
     }
   }
   const unidentified = new Map<string, ActiveSpeakerInfo | null>();
