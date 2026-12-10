@@ -388,6 +388,8 @@ export function TranscriptTab({
                     onRenamed={onSpeakerRenamed}
                   />
                   {echo && <span className="echo-label">possible echo</span>}
+                  {/* ADR-0015: words the audio lost, taken from Meet's captions. */}
+                  {s.source === 'caption' && <span className="echo-label">from captions</span>}
                   <span className="segment-text" lang={segmentLang(s.language, s.text)}>
                     {highlight(s.text, q, s.id === currentMatch)}
                   </span>

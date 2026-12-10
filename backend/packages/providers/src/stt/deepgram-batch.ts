@@ -22,14 +22,28 @@ const TIMEOUT_MS = 10 * 60 * 1000;
  * Content-Type, as the S0 benchmark did for WAV. Ogg Opus as the batch pass joins it (S3-04) checked
  * 2026-11-09 on the synthetic fixture: accepted, duration matches, diarized words returned.
  */
+/**
+ * English is accepted from detection only at this confidence; below it the Hindi model is used,
+ * which also reads English words inside Hindi speech (Hinglish).
+ */
+export const DETECT_ENGLISH_MIN_CONFIDENCE = 0.8;
+
 export function deepgramBatchUrl(
   diarize: boolean,
   keyterms: readonly string[] = [],
   mode: SttLanguageMode = 'auto',
+  /**
+   * Auto only: let Deepgram choose English or Hindi for the recording (docs/language-detection,
+   * checked 2026-12-10: pre-recorded only, restricted by repeating `detect_language`, result in
+   * `results.channels[0].detected_language` / `language_confidence`). Auto used the Hindi model
+   * for every call, which lost 2–10% of the words of English meetings (nine-voice test,
+   * 2026-12-10). Checked the same day on synthetic clips: English → en 0.99, Hindi → hi 0.99,
+   * Hinglish → hi 0.99.
+   */
+  detect = false,
 ): string {
   const p = new URLSearchParams({
     model: 'nova-3',
-    language: deepgramLanguage(mode),
     punctuate: 'true',
     smart_format: 'true',
     utterances: 'true',
@@ -38,6 +52,12 @@ export function deepgramBatchUrl(
     // in reference/speech-to-text/listen-pre-recorded (checked 2026-11-18).
     redact_usage: 'true',
   });
+  if (detect && mode === 'auto') {
+    p.append('detect_language', 'en');
+    p.append('detect_language', 'hi');
+  } else {
+    p.set('language', deepgramLanguage(mode));
+  }
   if (diarize) p.set('diarize_model', 'latest');
   // Repeated `keyterm` parameters, Nova-3 only, 500 tokens per request (same page).
   for (const term of keytermsWithinBudget(keyterms)) p.append('keyterm', term);
@@ -61,6 +81,14 @@ const DgResponse = z.object({
     })
     .default({}),
   results: z.object({
+    channels: z
+      .array(
+        z.object({
+          detected_language: z.string().optional(),
+          language_confidence: z.number().optional(),
+        }),
+      )
+      .default([]),
     utterances: z
       .array(
         z.object({
@@ -85,6 +113,13 @@ const languageField = (language: string | undefined) =>
  * `language` is the request's monolingual code: utterance `languages` are only present under
  * `language=multi` (reference/speech-to-text/listen-pre-recorded).
  */
+/** The language detection chose and how sure it was; null when the request did not detect. */
+export function detectedLanguage(json: unknown): { language: string; confidence: number } | null {
+  const channel = DgResponse.parse(json).results.channels[0];
+  if (channel?.detected_language === undefined) return null;
+  return { language: channel.detected_language, confidence: channel.language_confidence ?? 0 };
+}
+
 export function parseDeepgramBatch(json: unknown, language?: string): BatchResult {
   const data = DgResponse.parse(json);
   const segments: BatchSegment[] = data.results.utterances
@@ -143,14 +178,26 @@ export function deepgramBatchProvider(
               headers: { Authorization: `Token ${apiKey}`, 'Content-Type': audio.contentType },
               body: audio.bytes,
             };
-      const url = deepgramBatchUrl(options.diarize === true, options.keyterms, options.language);
-      const response = await doFetch(url, {
-        method: 'POST',
-        ...init,
-        signal: AbortSignal.timeout(TIMEOUT_MS),
-      });
-      if (!response.ok) throw new DeepgramHttpError(response.status);
-      return parseDeepgramBatch(await response.json(), deepgramLanguage(options.language));
+      const mode = options.language ?? 'auto';
+      const post = async (detect: boolean): Promise<unknown> => {
+        const url = deepgramBatchUrl(options.diarize === true, options.keyterms, mode, detect);
+        const response = await doFetch(url, {
+          method: 'POST',
+          ...init,
+          signal: AbortSignal.timeout(TIMEOUT_MS),
+        });
+        if (!response.ok) throw new DeepgramHttpError(response.status);
+        return (await response.json()) as unknown;
+      };
+      if (mode !== 'auto') return parseDeepgramBatch(await post(false), deepgramLanguage(mode));
+      const json = await post(true);
+      const detected = detectedLanguage(json);
+      if (detected?.language === 'hi') return parseDeepgramBatch(json, 'hi');
+      if (detected?.language === 'en' && detected.confidence >= DETECT_ENGLISH_MIN_CONFIDENCE) {
+        return parseDeepgramBatch(json, 'en');
+      }
+      // Unsure, or no answer: the Hindi model, as before (one more request, rare).
+      return parseDeepgramBatch(await post(false), 'hi');
     },
   };
 }

@@ -209,6 +209,35 @@ Gaurav's S3-07..S3-11 — Gaurav should not start them).** **Stage 4 is complete
 
 Newest first. One entry per working session (either person).
 
+### 2026-12-10 — Anirudh (Claude Code) — Nine-voice measurement, language detection, caption lines
+
+**Measured** (paid, about US$0.10 of Deepgram, synthetic `say` voices only, nine remote speakers,
+18 sentences, production URL parameters; files in the session scratchpad, not in the repo):
+
+| Case | Words found, live | Words found, batch | Voices told apart (of 9) |
+|---|---|---|---|
+| Taking turns, English model | 96% | 97% | 5 |
+| Talking over each other (1.2 s overlaps), English model | 82% | 79% | 4 / 3 |
+| Taking turns, Hindi model (what Auto used) | 94% | 95% | 5 |
+| Talking over each other, Hindi model | 73% | 68% | 4 / 3 |
+
+So: the recogniser loses about a fifth of the words under overlap and cannot separate nine
+voices from one mixed track; names must come from Meet's marks and captions. Real calls (accents,
+Hinglish, noise) will score lower than these clean voices.
+
+**Changed:**
+- **Auto detects English or Hindi in the batch pass** (`deepgram-batch.ts`, `detect_language=en&
+  detect_language=hi`; English only at confidence ≥ 0.8, else one more request with the Hindi
+  model). Live Auto stays `hi` (detection is not offered for streaming).
+- **Caption lines on:** `CAPTION_COMPLETENESS = "on"` in `infra/azure/apps.tf` and a "from captions"
+  label in the web transcript (DESIGN §12.5, ADR-0015 point 3). **Terraform is not applied by the
+  deploy workflow**: the staging worker gets the variable only after `terraform apply` or
+  `az containerapp update --set-env-vars`.
+
+**Not solved, and not solvable by tuning:** perfect words under overlap from one mixed track. The
+next real step would be per-speaker audio (Meet delivers separate remote audio streams over
+WebRTC); that is an architecture change and needs an ADR.
+
 ### 2026-12-09 — Anirudh (Claude Code) — Fixes from the tester's staging calls
 
 Staging data (counts and durations only) from the tester's three calls on 8–9 Dec showed lines

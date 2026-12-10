@@ -32,6 +32,10 @@ carry the speaker's name with each line, for overlapping and off-screen speakers
    adds a caption line as a transcript line (`source: 'caption'`) where under 40% of its words appear
    in the stored remote text around it. Audio-derived text is never replaced. It stays off until the
    web and side panel show a "from captions" marker (DESIGN addition, to agree with Anirudh).
+   **On since 2026-12-10** (Anirudh: "make this perfect"): the web transcript labels such lines
+   "from captions" (DESIGN §12.5) and `infra/azure/apps.tf` sets `CAPTION_COMPLETENESS = "on"` for
+   the worker. A nine-voice synthetic test that day measured about 20% of words lost when people
+   talk over each other; the batch pass does not recover them, captions can.
 4. **Caption reader on (amended 2026-12-09, Anirudh: "fix all of them").** First kept behind
    `MEET_CAPTIONS_ENABLED = false` until a live check. Now on: the region (`role=region` "Captions",
    `jsname="tgaKEf"`), speaker (`.NWpY1d`) and text (`.ygicle`) selectors match a public caption

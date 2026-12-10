@@ -281,12 +281,14 @@ describe('deepgram batch (pre-recorded)', () => {
         );
       }) as unknown as typeof fetch,
     });
-    await provider.transcribe({
-      kind: 'bytes',
-      bytes: new Uint8Array([1, 2]),
-      contentType: 'audio/ogg',
-    });
-    await provider.transcribe({ kind: 'url', url: 'https://storage.example/a.ogg' });
+    await provider.transcribe(
+      { kind: 'bytes', bytes: new Uint8Array([1, 2]), contentType: 'audio/ogg' },
+      { language: 'hindi' },
+    );
+    await provider.transcribe(
+      { kind: 'url', url: 'https://storage.example/a.ogg' },
+      { language: 'hindi' },
+    );
     expect(calls[0]?.init.headers).toEqual({
       Authorization: 'Token key-1',
       'Content-Type': 'audio/ogg',
@@ -297,6 +299,50 @@ describe('deepgram batch (pre-recorded)', () => {
     const failure = provider.transcribe({ kind: 'url', url: 'https://storage.example/a.ogg' });
     await expect(failure).rejects.toBeInstanceOf(DeepgramHttpError);
     await expect(failure).rejects.not.toThrow(/secret/);
+  });
+
+  it('lets Deepgram choose English or Hindi under Auto, and falls back to Hindi when unsure', async () => {
+    const audio = { kind: 'url', url: 'https://storage.example/a.ogg' } as const;
+    const run = async (channel: Record<string, unknown> | null, language?: 'auto' | 'english') => {
+      const urls: string[] = [];
+      const provider = deepgramBatchProvider('k', {
+        fetch: ((url: string) => {
+          urls.push(url);
+          const results = {
+            // Utterance `languages` come only with language=multi; a monolingual reply has none.
+            utterances: batchResponse.results.utterances.map((u) => ({
+              ...u,
+              languages: undefined,
+            })),
+            ...(channel !== null && url.includes('detect_language') ? { channels: [channel] } : {}),
+          };
+          return Promise.resolve(new Response(JSON.stringify({ ...batchResponse, results })));
+        }) as unknown as typeof fetch,
+      });
+      const result = await provider.transcribe(audio, language ? { language } : {});
+      return { urls, language: result.segments[0]?.language };
+    };
+
+    const english = await run({ detected_language: 'en', language_confidence: 0.99 });
+    expect(english.urls).toHaveLength(1);
+    expect(english.urls[0]).toContain('detect_language=en&detect_language=hi');
+    expect(english.urls[0]).not.toContain('language=hi&');
+    expect(english.language).toBe('en');
+
+    expect((await run({ detected_language: 'hi', language_confidence: 0.99 })).language).toBe('hi');
+
+    // Not sure it is English: the Hindi model, which also reads English inside Hindi speech.
+    const unsure = await run({ detected_language: 'en', language_confidence: 0.5 });
+    expect(unsure.urls).toHaveLength(2);
+    expect(unsure.urls[1]).toContain('language=hi');
+    expect(unsure.urls[1]).not.toContain('detect_language');
+    expect(unsure.language).toBe('hi');
+
+    // A chosen language is never overridden by detection.
+    const chosen = await run({ detected_language: 'hi', language_confidence: 0.99 }, 'english');
+    expect(chosen.urls).toHaveLength(1);
+    expect(chosen.urls[0]).toContain('language=en');
+    expect(chosen.urls[0]).not.toContain('detect_language');
   });
 });
 

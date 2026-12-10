@@ -405,6 +405,11 @@ Full provider research: [docs/STT_PREFLIGHT.md](docs/STT_PREFLIGHT.md).
 - Deepgram `language=multi` (Nova-3) covers 55 languages since 2026-10-23 and `language_hint` only
   biases it: Hindi came out as Spanish or Japanese. Use a monolingual `language` (`en` / `hi`,
   mapped from "What people speak" in `deepgram-language.ts`); never `multi` (checked 2026-12-04).
+- Deepgram pre-recorded `detect_language` can be limited by repeating it (`detect_language=en&
+  detect_language=hi`); the answer is `results.channels[0].detected_language` with
+  `language_confidence`. Not available for streaming. The batch pass uses it when "What people
+  speak" is Auto (English only at confidence ≥ 0.8, else the Hindi model); live Auto stays `hi`
+  (docs/language-detection, checked 2026-12-10 on synthetic English, Hindi and Hinglish clips).
 - Gemini free tier: Google may train on the data and humans may review it, and its terms forbid
   personal information. Use the free key **only for development and testing** with synthetic audio
   or public licensed datasets — never real meetings, even with consent (ADR-0001 §7).
