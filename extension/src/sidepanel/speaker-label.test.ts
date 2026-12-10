@@ -62,6 +62,20 @@ describe('live remote labels', () => {
     expect(evidence.nameFor(1100, 8200)).toBeUndefined();
   });
 
+  it('names a first line whose mark came late, unless someone else was just marked', () => {
+    const evidence = new LiveSpeakerEvidence();
+    evidence.observeName('a', asha.displayName);
+    evidence.observeName('r', ravi.displayName);
+    // The line starts at 10.0 s; Meet lit Asha's tile from 12.8 s on.
+    for (const at of [12_800, 13_800, 14_800]) evidence.observeSpeaker('a', at);
+    expect(evidence.nameFor(10_000, 15_000)).toBe(asha.displayName);
+    // Too late to be the same speech.
+    expect(evidence.nameFor(8_000, 15_000)).toBeUndefined();
+    // Ravi was marked just before the line: its start may be his.
+    evidence.observeSpeaker('r', 9_000);
+    expect(evidence.nameFor(10_000, 15_000)).toBeUndefined();
+  });
+
   it('displays reused numbers without carrying names across a reconnect', () => {
     const evidence = new LiveSpeakerEvidence();
     evidence.observeName('a', asha.displayName);

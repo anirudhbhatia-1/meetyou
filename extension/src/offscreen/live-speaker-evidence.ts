@@ -10,6 +10,8 @@ const TAIL_MS = 1_250;
 // heartbeats were missed (silence or a stalled tab), not a timing wobble: the name is unsupported.
 const HEARTBEAT_GAP_MS = 4_500;
 const MAX_MARKS = 1_024;
+/** Same as the worker's `MAX_MARK_LAG_MS` (pipeline `align.ts`). */
+const MAX_MARK_LAG_MS = 3_500;
 
 export class LiveSpeakerEvidence {
   readonly #names = new Map<string, string>();
@@ -45,7 +47,19 @@ export class LiveSpeakerEvidence {
       .filter(({ at }) => at >= startMs - EDGE_MS && at <= endMs + EDGE_MS)
       .sort((left, right) => left.at - right.at);
     const first = marks[0];
-    if (first === undefined || first.at > startMs + EDGE_MS) return undefined;
+    if (first === undefined) return undefined;
+    if (first.at > startMs + EDGE_MS) {
+      // Meet lights the mark up to a few seconds after a person starts (staging 2026-12-10: each
+      // person's first line stayed "Speaker"). Accepted when nobody else was marked just before.
+      if (first.at > startMs + MAX_MARK_LAG_MS) return undefined;
+      const otherJustBefore = this.#marks.some(
+        (mark) =>
+          mark.participantId !== first.participantId &&
+          mark.at >= startMs - MAX_MARK_LAG_MS &&
+          mark.at < startMs,
+      );
+      if (otherJustBefore) return undefined;
+    }
     const name = this.#names.get(first.participantId);
     if (name === undefined || this.#nameOwners.get(nameKey(name)) !== first.participantId) {
       return undefined;

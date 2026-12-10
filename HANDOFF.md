@@ -209,6 +209,28 @@ Gaurav's S3-07..S3-11 — Gaurav should not start them).** **Stage 4 is complete
 
 Newest first. One entry per working session (either person).
 
+### 2026-12-10 — Anirudh (Claude Code) — Names: late first mark, two people marked together
+
+First real multi-person call on the new build (15 min, five remote people, 664 marks, no
+captions). Reported: each person's first line showed "Speaker", and one person was never named.
+From the stored marks and line times (no transcript text read):
+
+- **First line unnamed.** Meet's talking mark came 1.1–3.0 s after the person started, so the
+  line failed the coverage rule. Now a lone person's marks that start up to `MAX_MARK_LAG_MS`
+  (3.5 s) into a line and run to its end name it, unless someone else was marked in the 3.5 s
+  before (`align.ts` `lineEvidence` `allowLateStart`; same rule in the side panel's
+  `live-speaker-evidence.ts`).
+- **One person never named.** On all of their lines two tiles were lit together (shared room or a
+  noisy microphone), so every line was "mixed". A batch voice whose marked lines are all ties
+  between the same people is now given to the one person in the tie who has no voice of their
+  own, when the others do (`attributeLines`, elimination). **Risk, accepted for now:** if the
+  recogniser split one person into two voices while the other person in the tie never spoke,
+  this names the second voice wrongly. Captions would settle it; none were captured in this call.
+- Also seen, not changed: 11 of 17 remote lines were kept live for coverage; 3 marks came from a
+  participant ID with no roster row (probably the user's own tile before it was recognised).
+
+Existing meetings keep their names; only new batch passes use the rules.
+
 ### 2026-12-10 — Anirudh (Claude Code) — Nine-voice measurement, language detection, caption lines
 
 **Measured** (paid, about US$0.10 of Deepgram, synthetic `say` voices only, nine remote speakers,

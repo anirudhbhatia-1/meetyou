@@ -622,3 +622,94 @@ describe('planRemoteReplacement (scale plan step 3)', () => {
     ).toBeNull();
   });
 });
+
+describe('names from the 2026-12-10 five-person staging call', () => {
+  const batch = (voice: string) => voice.startsWith('batch_');
+  const every = (externalId: string, fromMs: number, toMs: number) => {
+    const out = [];
+    for (let at = fromMs; at <= toMs; at += 1_000) out.push({ externalId, atMs: at });
+    return out;
+  };
+  const line = (id: string, voice: string, startMs: number, endMs: number) => ({
+    id,
+    voice,
+    startMs,
+    endMs,
+  });
+
+  it("names a person's first line when Meet's mark came a few seconds late", () => {
+    // As measured: the line ran 87.9–92.9 s and the only marks came from 2.8 s in.
+    const names = attributeLines(
+      [line('first', 'live_0', 87_910, 92_880), line('short', 'live_0', 291_630, 294_140)],
+      [...every('neha', 90_733, 93_004), ...every('rohan', 292_724, 296_004)],
+    );
+    expect(Object.fromEntries(names)).toEqual({ first: 'neha', short: 'rohan' });
+  });
+
+  it('does not use a late mark when someone else was marked just before, or the gap is long', () => {
+    const names = attributeLines(
+      [line('after-other', 'live_0', 10_000, 15_000), line('long-gap', 'live_0', 40_000, 50_000)],
+      [
+        ...every('rohan', 7_000, 8_000),
+        ...every('neha', 12_800, 15_000),
+        ...every('neha', 45_000, 50_000),
+      ],
+    );
+    expect(names.size).toBe(0);
+  });
+
+  it('names a voice by elimination when two people are always marked together', () => {
+    // Asha had her own clearly marked voice. Later Asha and Garvit were lit together on every
+    // line of a second voice: that voice is Garvit's.
+    const lines = [
+      line('a1', 'batch_1', 115_475, 117_075),
+      line('a2', 'batch_1', 117_235, 119_475),
+      line('g1', 'batch_2', 677_970, 679_010),
+      line('g2', 'batch_2', 685_250, 690_530),
+      line('g3', 'batch_2', 871_170, 890_130),
+    ];
+    const signals = [
+      ...every('asha', 113_000, 120_000),
+      ...every('asha', 675_000, 692_000),
+      ...every('garvit', 675_000, 692_000),
+      ...every('asha', 869_000, 892_000),
+      ...every('garvit', 869_000, 892_000),
+    ];
+    const names = attributeLines(lines, signals, batch);
+    expect(Object.fromEntries(names)).toEqual({
+      a1: 'asha',
+      a2: 'asha',
+      g1: 'garvit',
+      g2: 'garvit',
+      g3: 'garvit',
+    });
+  });
+
+  it('leaves tied lines unnamed when nobody in the tie has a voice of their own', () => {
+    const names = attributeLines(
+      [line('t1', 'batch_2', 10_000, 13_000), line('t2', 'batch_2', 20_000, 24_000)],
+      [
+        ...every('asha', 9_000, 14_000),
+        ...every('garvit', 9_000, 14_000),
+        ...every('asha', 19_000, 25_000),
+        ...every('garvit', 19_000, 25_000),
+      ],
+      batch,
+    );
+    expect(names.size).toBe(0);
+  });
+
+  it('does not eliminate on live voices or on a single tied line', () => {
+    const own = [line('a1', 'batch_1', 0, 2_000), line('a2', 'batch_1', 2_200, 4_400)];
+    const marks = [
+      ...every('asha', 0, 5_000),
+      ...every('asha', 19_000, 25_000),
+      ...every('garvit', 19_000, 25_000),
+    ];
+    expect(
+      attributeLines([...own, line('one', 'batch_2', 20_000, 24_000)], marks, batch).get('one'),
+    ).toBeUndefined();
+    const live = [line('l1', 'live_2', 20_000, 22_000), line('l2', 'live_2', 22_100, 24_000)];
+    expect(attributeLines([...own, ...live], marks, batch).get('l1')).toBeUndefined();
+  });
+});

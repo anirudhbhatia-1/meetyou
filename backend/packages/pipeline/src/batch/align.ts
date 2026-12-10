@@ -180,14 +180,45 @@ export function nameCoverageFor(durationMs: number): number {
   return durationMs > LONG_LINE_MS ? LONG_LINE_COVERAGE : MIN_NAME_COVERAGE;
 }
 
-export function lineEvidence(line: TimeRange, turns: readonly SpeakerTurn[]): LineEvidence {
+/**
+ * Meet lights a person's talking mark up to this long after they start to speak. Staging call
+ * 2026-12-10 (five remote people): the first mark of a turn came 1.1–3.0 s into the line, so each
+ * person's first line failed the coverage rule and stayed "Speaker N" while their later lines were
+ * named.
+ */
+export const MAX_MARK_LAG_MS = 3_500;
+
+export function lineEvidence(
+  line: TimeRange,
+  turns: readonly SpeakerTurn[],
+  options: { allowLateStart?: boolean } = {},
+): LineEvidence {
   const candidates = turns.filter((turn) => overlap(line, turn) > 0);
   const person = candidates[0]?.externalId;
   if (person === undefined) return 'none';
   if (candidates.some((turn) => turn.externalId !== person)) return 'mixed';
   const coveredMs = coveredDuration(line, candidates);
   const durationMs = line.endMs - line.startMs;
-  return coveredMs >= durationMs * nameCoverageFor(durationMs) ? { person, coveredMs } : 'sparse';
+  if (coveredMs >= durationMs * nameCoverageFor(durationMs)) return { person, coveredMs };
+  if (options.allowLateStart !== true) return 'sparse';
+  // A late first mark: once it came, the marks run to the end of the line, and nobody else was
+  // marked in the line or just before it, so the unmarked start can only be this person's.
+  const firstMs = Math.min(...candidates.map((turn) => turn.startMs));
+  const leadMs = firstMs - line.startMs;
+  if (leadMs <= 0 || leadMs > MAX_MARK_LAG_MS) return 'sparse';
+  const before = { startMs: line.startMs - MAX_MARK_LAG_MS, endMs: line.startMs };
+  if (turns.some((turn) => turn.externalId !== person && overlap(before, turn) > 0)) {
+    return 'sparse';
+  }
+  const tailMs = line.endMs - firstMs;
+  return tailMs > 0 && coveredMs >= tailMs * nameCoverageFor(tailMs)
+    ? { person, coveredMs }
+    : 'sparse';
+}
+
+/** Everyone marked during a line. */
+function markedPeople(line: TimeRange, turns: readonly SpeakerTurn[]): Set<string> {
+  return new Set(turns.filter((turn) => overlap(line, turn) > 0).map((turn) => turn.externalId));
 }
 
 /** Measures union coverage so overlapping or duplicate evidence cannot inflate support. */
@@ -412,7 +443,10 @@ export function attributeLines(
   trustVoice: (voice: string) => boolean = () => false,
 ): Map<string, string> {
   const turns = speakerTurns(signals);
-  const evaluated = lines.map((line) => ({ line, evidence: lineEvidence(line, turns) }));
+  const evaluated = lines.map((line) => ({
+    line,
+    evidence: lineEvidence(line, turns, { allowLateStart: true }),
+  }));
   const named = new Map<string, { lines: number; ms: Map<string, number> }>();
   // A voice with any line marked for two people, or kept as someone the marks contradict, may
   // hold two people (diarization merges similar voices): it is never learned (scale plan step 4).
@@ -452,11 +486,53 @@ export function attributeLines(
     }
   }
 
+  // A voice whose lines always have the same people marked together (two tiles lit at once: a
+  // shared room, or one of them with a noisy microphone) cannot be named from marks alone. If all
+  // but one of those people already have a voice of their own, this voice is the remaining
+  // person's (staging 2026-12-10: one person's lines were never named for this reason).
+  const settled = new Set(voiceOf.values());
+  const byElimination = new Map<string, string>();
+  const voices = new Map<string, typeof evaluated>();
+  for (const entry of evaluated) {
+    const voice = entry.line.voice;
+    if (voice === undefined || !trustVoice(voice) || voiceOf.has(voice)) continue;
+    voices.set(voice, [...(voices.get(voice) ?? []), entry]);
+  }
+  for (const [voice, entries] of voices) {
+    const marked = entries.filter(({ evidence }) => evidence !== 'none');
+    // Every marked line must be a tie, long enough in total to be more than one stray mark.
+    if (marked.length < VOICE_MIN_NAMED_LINES) continue;
+    if (marked.some(({ evidence, line }) => evidence !== 'mixed' || line.known !== undefined)) {
+      continue;
+    }
+    const totalMs = marked.reduce((ms, { line }) => ms + line.endMs - line.startMs, 0);
+    if (totalMs < VOICE_MIN_NAMED_MS) continue;
+    let common: Set<string> | undefined;
+    for (const { line } of marked) {
+      const people = markedPeople(line, turns);
+      common = common === undefined ? people : new Set([...common].filter((p) => people.has(p)));
+    }
+    const open = [...(common ?? [])].filter((p) => !settled.has(p));
+    const [only] = open;
+    // Exactly one person without a voice of their own, and at least one other who has one.
+    if (only !== undefined && open.length === 1 && (common?.size ?? 0) > 1) {
+      byElimination.set(voice, only);
+    }
+  }
+  // Two voices pointing at the same person by elimination prove nothing: drop both.
+  const eliminated = [...byElimination.values()];
+  for (const [voice, person] of byElimination) {
+    if (eliminated.filter((p) => p === person).length > 1) byElimination.delete(voice);
+  }
+
   const result = new Map<string, string>();
   for (const { line, evidence } of evaluated) {
     const learned = line.voice === undefined ? undefined : voiceOf.get(line.voice);
     let person = line.known;
     if (person === undefined && typeof evidence === 'object') person = evidence.person;
+    if (person === undefined && evidence === 'mixed' && line.voice !== undefined) {
+      person = byElimination.get(line.voice);
+    }
     if (person === undefined && evidence === 'none') {
       // A long unmarked turn is more likely someone off screen than the voice's interjection.
       const short = line.endMs - line.startMs < MIN_LEARNED_LINE_MS;
