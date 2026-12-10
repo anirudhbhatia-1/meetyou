@@ -74,7 +74,7 @@ jobs:
         if: steps.apps.outputs.ready == 'true'
         run: |
           az containerapp job update --name "$PREFIX-migrate" --resource-group "$RG" --image "$REGISTRY/migrate:$TAG" -o none
-          ./.github/scripts/run-aca-job.sh "$PREFIX-migrate" "$RG"
+          ./.github/scripts/run-aca-job.sh "$PREFIX-migrate" "$RG" migrate
 
       # What runs now, so a failed rollout can go back to it (S5-C1).
       - name: Remember the running images
@@ -125,7 +125,21 @@ jobs:
         if: steps.apps.outputs.ready == 'true'
         run: |
           az containerapp job update --name "$PREFIX-smoke" --resource-group "$RG" --image "$REGISTRY/smoke:$TAG" -o none
-          ./.github/scripts/run-aca-job.sh "$PREFIX-smoke" "$RG"
+          ./.github/scripts/run-aca-job.sh "$PREFIX-smoke" "$RG" smoke
+
+      # Capture app logs before rollback replaces the failing revisions.
+      - name: Collect failure logs
+        if: failure() && steps.apps.outputs.ready == 'true'
+        run: |
+          for app in worker api gateway web; do
+            revision=$(az containerapp show --name "$PREFIX-$app" --resource-group "$RG" --query properties.latestRevisionName -o tsv || true)
+            rev_args=()
+            [ -n "$revision" ] && rev_args=(--revision "$revision")
+            echo "::group::Failure logs: $app (${revision:-latest})"
+            timeout 20 az containerapp logs show --name "$PREFIX-$app" --resource-group "$RG" "${rev_args[@]}" --type console --tail 100 --format text || echo "::warning::Could not read console logs for $app (${revision:-latest})"
+            timeout 15 az containerapp logs show --name "$PREFIX-$app" --resource-group "$RG" "${rev_args[@]}" --type system --tail 30 --format text || echo "::warning::Could not read system logs for $app (${revision:-latest})"
+            echo "::endgroup::"
+          done
 
       # The apps go back to the images they ran before; the database stays migrated (migrations
       # only add, so the previous images keep working against it).
