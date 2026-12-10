@@ -27,11 +27,24 @@ export const ProductEvent = z.discriminatedUnion('name', [
     video: z.boolean(),
     videoQuality: z.enum(['standard', 'data_saver']),
     consentMode: z.enum(['one_click', 'automatic', 'off']),
+    /** The `me` lane had a microphone at start (2026-12-09: an 85-minute call had no mic audio). */
+    mic: z.boolean().optional(),
+    /** Meet showed the user muted when recording started (D-10 follow Meet mute drops `me`). */
+    meetMuted: z.boolean().optional(),
   }),
   event('recording_stopped', { durationMs: DurationMs }),
   // Meet showed other people for a minute but no one was ever marked as talking: the Meet page
   // probably changed and speaker names will stay generic (docs/TRANSCRIPTION_REMAINING_PLAN.md A).
   event('speaker_marks_missing', { remoteTiles: Count, secondsInCall: Count }),
+  /** Remote speech transcribed but Meet's roster never showed anyone else (2026-12-09). */
+  event('participants_missing', {
+    remoteLines: Count,
+    secondsInCall: Count,
+    // Which step failed: tile elements found, people named from them, and how many read as self.
+    tileCount: Count.optional(),
+    namedCount: Count.optional(),
+    selfCount: Count.optional(),
+  }),
   event('recording_failed', {
     error: z.enum([
       'tab_capture_failed',

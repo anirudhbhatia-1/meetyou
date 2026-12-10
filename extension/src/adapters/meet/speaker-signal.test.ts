@@ -397,6 +397,33 @@ describe('Meet Active-Speaker Signal Adapter (S1-08)', () => {
   });
 
   describe('detectParticipantTiles', () => {
+    it('reads a layout block around two people as two people, not as the user (2026-12-09)', () => {
+      const label = (name: string): MockDomNode => ({
+        attributes: { 'aria-label': `More options for ${name}` },
+      });
+      // No participant IDs on the page; the only "tile" match is the block around both people,
+      // which also holds the user's own Reframe control.
+      const block: MockDomNode = {
+        attributes: { class: 'oZRSLe' },
+        children: [
+          label('Neha Kapoor'),
+          label('Anirudh Bhatia'),
+          { attributes: { 'aria-label': 'Reframe' } },
+        ],
+      };
+      const root = makeMockElement({ children: [block] });
+
+      const people = detectParticipantTiles(root, { selfDisplayName: 'Anirudh Bhatia' });
+      expect(people.map((p) => [p.displayName, p.isSelf])).toEqual([
+        ['Neha Kapoor', false],
+        ['Anirudh Bhatia', true],
+      ]);
+      // Without the account name the other person must still be there as a remote participant.
+      const unknownSelf = detectParticipantTiles(root);
+      expect(unknownSelf.find((p) => p.displayName === 'Neha Kapoor')?.isSelf).toBe(false);
+      expect(unknownSelf).toHaveLength(2);
+    });
+
     it('lists every named tile once, with the speaker IDs, and marks the user', () => {
       const self: MockDomNode = {
         attributes: { 'data-participant-id': 'self-tile', 'data-self-name': 'Gaurav' },

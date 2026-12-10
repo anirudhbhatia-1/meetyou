@@ -6,7 +6,7 @@ pointer to where the full detail lives — the linked document stays the source 
 
 | Field | Value |
 |---|---|
-| Last updated | 2026-12-09 (Gaurav, Google Antigravity, S5-06 staging CI log capture) |
+| Last updated | 2026-12-10 (Gaurav, Google Antigravity, synced S5-06 PR with main c432171) |
 | Updated by | Gaurav (Google Antigravity) |
 | Repository | [anirudhbhatia-1/meetyou](https://github.com/anirudhbhatia-1/meetyou) — branches `main`, `anirudh`, `Gauravbro` |
 | Current stage | **Stage 4** complete in code; 2026-11-09 audit fixes landed; Stage-5 hardening planned (AUDIT §4); real Chrome/Meet checks pending (§7) |
@@ -209,12 +209,82 @@ Gaurav's S3-07..S3-11 — Gaurav should not start them).** **Stage 4 is complete
 
 Newest first. One entry per working session (either person).
 
+### 2026-12-10 — Anirudh (Claude Code) — Nine-voice measurement, language detection, caption lines
+
+**Measured** (paid, about US$0.10 of Deepgram, synthetic `say` voices only, nine remote speakers,
+18 sentences, production URL parameters; files in the session scratchpad, not in the repo):
+
+| Case | Words found, live | Words found, batch | Voices told apart (of 9) |
+|---|---|---|---|
+| Taking turns, English model | 96% | 97% | 5 |
+| Talking over each other (1.2 s overlaps), English model | 82% | 79% | 4 / 3 |
+| Taking turns, Hindi model (what Auto used) | 94% | 95% | 5 |
+| Talking over each other, Hindi model | 73% | 68% | 4 / 3 |
+
+So: the recogniser loses about a fifth of the words under overlap and cannot separate nine
+voices from one mixed track; names must come from Meet's marks and captions. Real calls (accents,
+Hinglish, noise) will score lower than these clean voices.
+
+**Changed:**
+- **Auto detects English or Hindi in the batch pass** (`deepgram-batch.ts`, `detect_language=en&
+  detect_language=hi`; English only at confidence ≥ 0.8, else one more request with the Hindi
+  model). Live Auto stays `hi` (detection is not offered for streaming).
+- **Caption lines on:** `CAPTION_COMPLETENESS = "on"` in `infra/azure/apps.tf` and a "from captions"
+  label in the web transcript (DESIGN §12.5, ADR-0015 point 3). **Terraform is not applied by the
+  deploy workflow**: the staging worker gets the variable only after `terraform apply` or
+  `az containerapp update --set-env-vars`.
+
+**Not solved, and not solvable by tuning:** perfect words under overlap from one mixed track. The
+next real step would be per-speaker audio (Meet delivers separate remote audio streams over
+WebRTC); that is an architecture change and needs an ADR.
+
 ### 2026-12-09 — Gaurav (Google Antigravity) — Staging CI job & failure log capture (S5-06)
 
 - **ACA job log streaming (`.github/scripts/run-aca-job.sh`):** added an optional 3rd container argument (`${3:-${job##*-}}` backward-compatible fallback), switched polling to `5 s` (240 iterations, 20 min max), and started live `az containerapp job logs show --follow --format text --tail 200` when `status` reaches `Running`, with process-state reaping, graceful stop/flush on terminal states, and a bounded `timeout 20` snapshot fallback for fast or missed streams so `migrate` and `smoke` telemetry (`smoke.passed` / `smoke.failed`) surface before replicas disappear.
 - **Pre-rollback app failure logs (`.github/workflows/deploy-staging.yml`):** passed explicit `migrate`/`smoke` container names to `run-aca-job.sh`, and added a `Collect failure logs` step before `Roll back the apps` (`console --tail 100` + `system --tail 30` for `worker`, `api`, `gateway`, `web` on `latestRevisionName`).
 - **Runbook & staging verification (`docs/STAGING_SETUP.md`):** updated §A.9 and §9.6 with automatic CI log capture; verified staging API `/health`, gateway `/healthz`, web `/`, and a live `2:22` Meet call on `bd7df58` (`You` + `vada pav` labels clean).
-- **Local checks:** `bash -n`, Prettier on edited YAML/Markdown, and `git diff --check`; live Azure Container Apps log streaming remains to be exercised on the next `main` staging deploy.
+- **Local checks & merge sync:** `bash -n`, mock CLI simulation, Prettier on edited YAML/Markdown, and `git diff --check` (merged `origin/main` `c432171` into `Gauravbro` on `2026-12-10`); live Azure Container Apps log streaming remains to be exercised on the next `main` staging deploy.
+
+### 2026-12-09 — Anirudh (Claude Code) — Fixes from the tester's staging calls
+
+Staging data (counts and durations only) from the tester's three calls on 8–9 Dec showed lines
+never longer than 5 s, an 85-minute call stuck in "recording" with no mic audio, and a call with
+remote speech but no participants. Fixed:
+
+- **Whole sentences.** `speech_final` (300 ms of silence) no longer ends a line; the gateway ends
+  it at `UtteranceEnd`, a 1 s gap between finals, 3 s of quiet or 15 s (`utterance.ts`).
+- **Recordings that never end.** Stop waits up to 10 s to send queued audio before `end`; with a
+  backlog `end` was never sent and the meeting stayed "recording" with no notes or batch pass.
+  The gateway now ends a session that streamed and then had no client for 30 min
+  (`ABANDONED_END_MS`, `StreamSession.endAbandoned`, log `stream.abandoned_ended`), dated at the
+  last activity. Not covered: a gateway restart in that window (sessions live in memory). The two
+  meetings already stuck (2 Dec, 8 Dec) are not changed by this; they need a manual end.
+- **Remote speech, nobody on the roster.** Extension event `participants_missing`
+  (`remoteLines`, `secondsInCall`) after 5 remote lines with an empty roster; gateway log
+  `speakers.no_participants`. The cause (Meet tile names not found) still needs a live check.
+- **No mic audio.** `recording_started` now carries `mic` and `meetMuted`; gateway logs
+  `lane.me_missing` when a call has 60 s+ of remote audio and no `me` audio. Root cause of the
+  85-minute call unknown (no mic, or Meet's mute read as muted throughout); Gaurav's `7cfc6c2`
+  mute and self-tile fixes are now in this build.
+- **Batch pass on short calls.** `MIN_BATCH_MS` 2 min → 30 s; no tester call had a batch pass.
+- **Meet captions on** (`MEET_CAPTIONS_ENABLED = true`, ADR-0015 point 4 amended) with selectors
+  a public reader confirmed live on 2026-12-04. Names overlapping and off-screen speakers when the
+  user has captions on. `CAPTION_COMPLETENESS` stays off until the "from captions" UI exists.
+- **Meeting delete.** Deleting a meeting with cited notes failed on the citations foreign key
+  (three dead jobs since 5 Dec, the earlier smoke failure). Citations are deleted first now.
+
+**No participants found (same day, second pass).** Cause not confirmed (needs a live Meet), but
+one way the code produces it is now closed and tested: with no participant ID on the page, a tile
+selector can match the layout block around everyone; read as one tile it took the first name and
+the user's own Reframe control, so the other person became "self" and the roster was empty. Such a
+block is now read person by person (`speaker-signal.ts`: `isGroupBlock`, `namedPeopleIn`,
+`personAround`), and a nested person's name or self control no longer counts for the outer tile
+(`metadata.ts`: `belongsToTile`). Caption speakers the tiles never showed join the roster under
+their name-derived ID. `participants_missing` now carries `tileCount`, `namedCount`, `selfCount`,
+so the next failure says which step broke.
+
+Gaurav: please review the adapter parts (caption selectors, group blocks, roster report) and the
+event props.
 
 ### 2026-12-09 — Anirudh (Codex) — Ten-person transcript verification
 

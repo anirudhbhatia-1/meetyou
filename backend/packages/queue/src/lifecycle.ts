@@ -253,6 +253,10 @@ export function meetingDeleteTask(deps: {
 
     // 2. Permanently delete meeting row (cascades all related database child rows)
     await deps.db.inWorkspace(workspaceId, async (tx) => {
+      // Citations first: their segment reference is NO ACTION (0001), and the cascade from the
+      // meeting reached segments before citations, so the delete failed for any meeting with
+      // notes (staging 2026-12-05: three meeting.delete jobs dead, smoke `meeting_delete`).
+      await tx.deleteFrom('citations').where('meetingId', '=', meetingId).execute();
       await tx.deleteFrom('meetings').where('id', '=', meetingId).execute();
 
       // 3. Mark deletion request as completed in audit log
@@ -324,6 +328,7 @@ export function accountDeleteTask(deps: {
       // The users policy matches on app.user_id, which inWorkspace does not set: without it the
       // user row is silently kept. Refresh tokens go with it (ON DELETE CASCADE).
       await sql`select set_config('app.user_id', ${userId}, true)`.execute(tx);
+      await tx.deleteFrom('citations').execute();
       await tx.deleteFrom('meetings').execute();
       await tx.deleteFrom('userSettings').where('userId', '=', userId).execute();
       await tx.deleteFrom('memberships').where('userId', '=', userId).execute();

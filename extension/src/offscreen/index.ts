@@ -258,6 +258,13 @@ async function start(
         onVideoQuality: (quality, auto) =>
           notifyBackground({ target: 'background', type: 'capture.video_quality', quality, auto }),
         onTranscript: forwardTranscript,
+        onNoParticipants: ({ remoteLines, secondsInCall }) =>
+          notifyBackground({
+            target: 'background',
+            type: 'capture.no_participants',
+            remoteLines,
+            secondsInCall,
+          }),
         onVideoFragment: () => {
           onVideoFragment().catch((error: unknown) => logError('video upload wake failed', error));
         },

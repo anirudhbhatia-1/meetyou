@@ -760,7 +760,7 @@ Two signals show it, both IDs and counts only:
    `speakerMarkCount` and `speakerNameCount`; `speakers.no_marks` is logged when 20 or more remote
    lines had no mark at all.
    ```bash
-   az containerapp logs show -g meetyou-staging-rg -n meetyou-staging-gateway --tail 300 --type console | grep -E 'speakers.no_marks|stream.ended'
+   az containerapp logs show -g meetyou-staging-rg -n meetyou-staging-gateway --tail 300 --type console | grep -E 'speakers.no_marks|speakers.no_participants|lane.me_missing|stream.ended|stream.abandoned_ended'
    ```
 3. **Segment shape** (whole sentences, not fragments; scale plan step 1): the smoke job's
    `smoke.passed` line carries `segmentCount`, `medianSegmentMs` and `wordsPerSegmentCount`. Compare
@@ -775,8 +775,11 @@ Two signals show it, both IDs and counts only:
 4. **Meet captions (ADR-0015).** Migration 0013 adds `caption_signals` and the `caption` segment
    source; the deploy applies it like the others. The worker adds caption lines only with
    `CAPTION_COMPLETENESS=on` (leave it off until the UI marks such lines). The extension reads
-   captions only after `MEET_CAPTIONS_ENABLED` is turned on in `extension/src/adapters/meet/captions.ts`
-   following the live selector check.
+   captions (`MEET_CAPTIONS_ENABLED`, on since 2026-12-09) while the user has them on in Meet; a
+   working reader shows as `captionCount` > 0 on `stream.ended`.
+   Other end-of-call signals (2026-12-09): `speakers.no_participants` (remote speech, empty roster),
+   `lane.me_missing` (no mic audio), `stream.abandoned_ended` (no `end` came; ended after 30 min),
+   and the extension event `participants_missing`.
 5. **Real-Postgres tests.** `TEST_PG_URL` points at the free Supabase project `zeno-test` (session
    pooler connection string from its dashboard, kept in a git-ignored `.env.test.local`), never at
    staging: each run creates and drops its own schema.

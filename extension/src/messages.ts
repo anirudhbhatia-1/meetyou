@@ -59,6 +59,13 @@ export type BackgroundMessage =
   /** The recorder changed video quality on its own (backlog) or reports the chosen one. */
   | { target: 'background'; type: 'capture.video_quality'; quality: VideoQuality; auto: boolean }
   | { target: 'background'; type: 'capture.stt'; stt: SttHealth }
+  /** Remote speech but nobody on Meet's roster (counts only); reported once per recording. */
+  | {
+      target: 'background';
+      type: 'capture.no_participants';
+      remoteLines: number;
+      secondsInCall: number;
+    }
   /** Every uploadable video fragment is uploaded; the offscreen document may close (ADR-0011). */
   | { target: 'background'; type: 'capture.upload_idle' }
   /** The access-token borrow failed signed-out / succeeded again (DESIGN §9 "Signed out"). */
@@ -343,6 +350,18 @@ export function parseBackgroundMessage(message: unknown): BackgroundMessage | nu
   }
   if (message.type === 'capture.stt' && isSttHealth(message.stt)) {
     return { target: 'background', type: 'capture.stt', stt: message.stt };
+  }
+  if (
+    message.type === 'capture.no_participants' &&
+    isCount(message.remoteLines) &&
+    isCount(message.secondsInCall)
+  ) {
+    return {
+      target: 'background',
+      type: 'capture.no_participants',
+      remoteLines: message.remoteLines,
+      secondsInCall: message.secondsInCall,
+    };
   }
   return null;
 }

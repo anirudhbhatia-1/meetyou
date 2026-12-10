@@ -492,13 +492,7 @@ async function startRecording(tabId: number | undefined, consent?: ConsentChoice
     video: result.video,
   });
   await applyCaptureEvent({ type: 'video_quality_changed', quality: videoQuality, auto: false });
-  track('recording_started', {
-    video: result.video === 'recording',
-    videoQuality,
-    consentMode: MEET_CHAT_NOTICE_ENABLED
-      ? accountSettingsFrom(await chrome.storage.local.get(ACCOUNT_SETTINGS_KEY)).consentMode
-      : 'off',
-  });
+
   if (started.startedAt !== null) {
     const last: LastRecording = {
       sessionId: result.sessionId,
@@ -517,10 +511,35 @@ async function startRecording(tabId: number | undefined, consent?: ConsentChoice
   // instead of two (S5-X2); the title was read before the session existed.
   const meet = await readMeetReply(tabId);
   if (parseMeetStateReply(meet) === 'in_call') await applyCaptureEvent({ type: 'call_joined' });
-  if ((await followMeetMute()) && parseMeetMuteReply(meet) === true) await forwardMute(true);
+  const meetMuted = parseMeetMuteReply(meet);
+  if ((await followMeetMute()) && meetMuted === true) await forwardMute(true);
+  track('recording_started', {
+    video: result.video === 'recording',
+    videoQuality,
+    consentMode: MEET_CHAT_NOTICE_ENABLED
+      ? accountSettingsFrom(await chrome.storage.local.get(ACCOUNT_SETTINGS_KEY)).consentMode
+      : 'off',
+    mic: result.lanes.me,
+    ...(meetMuted === null ? {} : { meetMuted }),
+  });
 }
 
 /** The Meet adapter's `meet.get-state` reply; null when no content script answered. */
+/** Tile counts from the adapter's reply (counts only), or nothing when it did not answer. */
+function rosterCountsFrom(
+  reply: unknown,
+): { tileCount: number; namedCount: number; selfCount: number } | Record<string, never> {
+  if (typeof reply !== 'object' || reply === null || !('rosterCounts' in reply)) return {};
+  const counts = reply.rosterCounts as Record<string, unknown> | null;
+  if (typeof counts !== 'object' || counts === null) return {};
+  const { tileCount, namedCount, selfCount } = counts;
+  const ok = (n: unknown): n is number =>
+    typeof n === 'number' && Number.isInteger(n) && n >= 0 && n <= 10_000;
+  return ok(tileCount) && ok(namedCount) && ok(selfCount)
+    ? { tileCount, namedCount, selfCount }
+    : {};
+}
+
 async function readMeetReply(tabId: number): Promise<unknown> {
   try {
     return (await chrome.tabs.sendMessage(tabId, { type: 'meet.get-state' })) as unknown;
@@ -1328,6 +1347,24 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       const stt = parsed.stt;
       enqueueCapture(async () => {
         await applyCaptureEvent({ type: 'stt_changed', stt });
+      });
+      break;
+    }
+    case 'capture.no_participants': {
+      // Remote speech with nobody on Meet's roster: no line can be named. Once per recording.
+      const { remoteLines, secondsInCall } = parsed;
+      enqueueCapture(async () => {
+        const state = await loadCaptureState();
+        if (!canStop(state)) return;
+        const key = `participants:${state.sessionId ?? ''}`;
+        if (signalMissingReported.has(key)) return;
+        signalMissingReported.add(key);
+        const reply = state.tabId === null ? null : await readMeetReply(state.tabId);
+        track('participants_missing', {
+          remoteLines,
+          secondsInCall,
+          ...rosterCountsFrom(reply),
+        });
       });
       break;
     }

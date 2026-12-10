@@ -27,8 +27,9 @@ async function start(
   store: MemoryChunkStore,
   stt: SttProvider | null = null,
   endedSessionTtlMs?: number,
+  extra: Partial<Parameters<typeof createGateway>[0]> = {},
 ) {
-  gateway = createGateway({ store, stt, devEndpoints: true, endedSessionTtlMs });
+  gateway = createGateway({ store, stt, devEndpoints: true, endedSessionTtlMs, ...extra });
   await new Promise<void>((resolve) => gateway?.server.listen(0, '127.0.0.1', resolve));
   const { port } = gateway.server.address() as AddressInfo;
   return { base: `http://127.0.0.1:${port}`, port };
@@ -249,5 +250,55 @@ describe('gateway robustness (code review 2026-11-05)', () => {
       method: 'POST',
     });
     expect(res.status).toBe(404);
+  });
+
+  it('ends a session that streamed and lost its client without end (stuck "recording")', async () => {
+    const ended: Date[] = [];
+    const sink = {
+      segments: () => Promise.resolve(),
+      usage: () => Promise.resolve(),
+      videoPart: () => Promise.resolve(),
+      ended: (_target: unknown, endedAt: Date) => {
+        ended.push(endedAt);
+        return Promise.resolve();
+      },
+    };
+    const { base } = await start(new MemoryChunkStore(), null, 60_000, {
+      abandonedEndMs: 100,
+      sink,
+    });
+    const client = await connectSession(base);
+    await until(() => client.messages.some((m) => m.type === 'ready'));
+    client.sendFrames('them', 0, 9);
+    await new Promise((r) => setTimeout(r, 50));
+    const leftAt = Date.now();
+    client.socket.terminate();
+    await client.closed;
+    await until(() => ended.length === 1);
+    // Ended at the last activity, not when the sweep noticed.
+    expect(ended[0]?.getTime()).toBeLessThanOrEqual(leftAt);
+  });
+
+  it('does not end a session that never streamed audio', async () => {
+    const ended: Date[] = [];
+    const sink = {
+      segments: () => Promise.resolve(),
+      usage: () => Promise.resolve(),
+      videoPart: () => Promise.resolve(),
+      ended: (_target: unknown, endedAt: Date) => {
+        ended.push(endedAt);
+        return Promise.resolve();
+      },
+    };
+    const { base } = await start(new MemoryChunkStore(), null, 60_000, {
+      abandonedEndMs: 50,
+      sink,
+    });
+    const client = await connectSession(base);
+    await until(() => client.messages.some((m) => m.type === 'ready'));
+    client.socket.terminate();
+    await client.closed;
+    await new Promise((r) => setTimeout(r, 300));
+    expect(ended).toHaveLength(0);
   });
 });

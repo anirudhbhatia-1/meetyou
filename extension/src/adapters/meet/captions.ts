@@ -7,10 +7,13 @@
 import { CAPTION_SELECTORS, type SelectorDescriptor } from './selectors.ts';
 
 /**
- * Off until the caption selectors are checked in a live call (TRANSCRIPTION_REMAINING_PLAN.md
- * part C step 1): no unverified DOM reading runs in users' browsers.
+ * On since 2026-12-09 (Anirudh: fix overlapping speech). The region, speaker and text selectors
+ * match a public caption reader that checked them in a live Meet on 2026-12-04; ours are still
+ * [Verify] in our own first call. Reading only happens while the user has Meet captions on, and
+ * captions only name speakers and add marks: they never replace audio text (ADR-0015). If the
+ * selectors miss, nothing is read. Turn off here if a live check shows wrong pairings.
  */
-export const MEET_CAPTIONS_ENABLED = false;
+export const MEET_CAPTIONS_ENABLED = true;
 
 /** A caption turn is sent once its text has not changed for this long. */
 export const CAPTION_SETTLE_MS = 1_500;

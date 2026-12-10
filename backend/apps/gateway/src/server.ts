@@ -41,6 +41,12 @@ export const MAX_VIDEO_FRAGMENT_BYTES = 8 * 1024 * 1024;
  * (`session_ended`) and its STT streams are already closed.
  */
 export const ENDED_SESSION_TTL_MS = 24 * 60 * 60 * 1000;
+/**
+ * A session that streamed audio and then lost its client without `end` is ended after this long
+ * with no client and no activity (StreamSession.endAbandoned). Long enough for a reconnect after
+ * a network drop or a short laptop sleep to resume instead.
+ */
+export const ABANDONED_END_MS = 30 * 60 * 1000;
 /** Shutdown waits this long for sessions to drain (S5-H3); Container Apps allows 30 s by default. */
 export const DRAIN_LIMIT_MS = 10_000;
 /** Held, connected sessions confirm their claim this often (S5-H1). */
@@ -76,6 +82,8 @@ export interface GatewayOptions {
   videoSigner?: DevVideoSigner;
   /** Overrides ENDED_SESSION_TTL_MS (tests). */
   endedSessionTtlMs?: number;
+  /** Overrides ABANDONED_END_MS (tests). */
+  abandonedEndMs?: number;
   /** Shared session state (S2-04); in-memory (single instance) when absent. */
   registry?: SessionRegistry;
   /** Verifies API-issued JWT stream tokens (ADR-0004 §4.4); without it only dev tokens work. */
@@ -226,11 +234,25 @@ export function createGateway(options: GatewayOptions): Gateway {
   // Sessions that never ended (client gone, drain timed out, or created by a timed-out retry)
   // are dropped once nothing has happened for ENDED_SESSION_TTL_MS.
   const abandonedTtlMs = options.endedSessionTtlMs ?? ENDED_SESSION_TTL_MS;
+  const abandonedEndMs = options.abandonedEndMs ?? ABANDONED_END_MS;
+  const endingAbandoned = new Set<Promise<boolean>>();
   const sweep = setInterval(
     () => {
       const cutoff = Date.now() - abandonedTtlMs;
+      const endCutoff = Date.now() - abandonedEndMs;
       for (const [id, session] of sessions) {
-        if (session.ended || session.connected || session.lastActivityAt > cutoff) continue;
+        if (session.ended || session.connected) continue;
+        if (session.lastActivityAt <= endCutoff) {
+          // Streamed, then the client left without `end`: give the meeting its notes. A session
+          // that never streamed returns false and is dropped below like before.
+          const ending = session.endAbandoned().catch((error: unknown) => {
+            log('session.abandon_failed', { sessionId: id, code: errorCode(error) });
+            return false;
+          });
+          endingAbandoned.add(ending);
+          void ending.finally(() => endingAbandoned.delete(ending));
+        }
+        if (session.lastActivityAt > cutoff) continue;
         sessions.delete(id);
         void session.shutdown();
         log('session.evicted', { sessionId: id });
@@ -248,7 +270,7 @@ export function createGateway(options: GatewayOptions): Gateway {
           });
       }
     },
-    Math.min(10 * 60 * 1000, abandonedTtlMs),
+    Math.min(5 * 60 * 1000, abandonedTtlMs, abandonedEndMs),
   );
   sweep.unref();
 
@@ -806,6 +828,7 @@ export function createGateway(options: GatewayOptions): Gateway {
       evictions.clear();
       clearInterval(sweep);
       clearInterval(ownership);
+      await Promise.all(endingAbandoned);
       // Graceful first (S5-H3): writes in flight, usage and transcript finals are saved and clients
       // reconnect elsewhere; bounded, because the platform kills the process after its grace period.
       const drained = Promise.all(

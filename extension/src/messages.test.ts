@@ -44,6 +44,18 @@ describe('message parsers', () => {
     expect(parseBackgroundMessage(promptStart)).toBeNull();
   });
 
+  it('accepts the no-participants report with counts only', () => {
+    const report = {
+      target: 'background',
+      type: 'capture.no_participants',
+      remoteLines: 6,
+      secondsInCall: 72,
+    };
+    expect(parseBackgroundMessage(report)).toEqual(report);
+    expect(parseBackgroundMessage({ ...report, remoteLines: -1 })).toBeNull();
+    expect(parseBackgroundMessage({ ...report, secondsInCall: '72' })).toBeNull();
+  });
+
   it('validates link and video values', () => {
     expect(
       parseBackgroundMessage({ target: 'background', type: 'capture.link', link: 'online' }),

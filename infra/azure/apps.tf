@@ -58,6 +58,9 @@ locals {
     worker = merge(local.common_env, local.gemini_env, local.gemini_staging_env, {
       STT_PROVIDER        = "deepgram"
       BATCH_TRANSCRIPTION = "on"
+      # ADR-0015: add caption lines where the mixed audio lost the words (overlapping speech).
+      # On since 2026-12-10, with the "from captions" label in the web transcript.
+      CAPTION_COMPLETENESS = "on"
       # calendar.sync refreshes Google access with the same OAuth client (ADR-0013).
       GOOGLE_CLIENT_ID = var.google_client_id
     })

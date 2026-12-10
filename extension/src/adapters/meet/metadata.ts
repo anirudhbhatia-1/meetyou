@@ -211,13 +211,57 @@ function isInsideParticipantTile(node: Element): boolean {
   return findParentParticipantTile(node) !== null;
 }
 
+const TILE_OWNER_SELECTOR = '[data-participant-id], [data-requested-participant-id]';
+
+/** Meet's ID of the participant an element sits in (its nearest ID-carrying ancestor), or null. */
+function tileOwnerId(element: Element): string | null {
+  if (typeof element.closest !== 'function') return null;
+  try {
+    const owner = element.closest(TILE_OWNER_SELECTOR);
+    if (owner === null) return null;
+    return (
+      owner.getAttribute('data-participant-id') ??
+      owner.getAttribute('data-requested-participant-id')
+    );
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Whether `element` describes `tile`'s own participant, not another participant nested inside
+ * it. Some tile selectors (`div.oZRSLe`, `div[data-allocation-id]`, the jscontroller) can match a
+ * wrapper that holds several people: in a two-person call the user's small self view sits inside
+ * the same block as the other person. Reading the first name or the self controls from such a
+ * wrapper marked the other person as the user, so the call had no remote participant at all
+ * (staging 2026-12-09: remote speech, empty roster).
+ */
+export function belongsToTile(tile: Element, element: Element): boolean {
+  return tileOwnerId(element) === tileOwnerId(tile);
+}
+
 export function isSelfParticipantTile(tile: Element): boolean {
   try {
     if (typeof tile.getAttribute === 'function' && tile.getAttribute('data-self-name') !== null) {
       return true;
     }
-    if (typeof tile.querySelector === 'function') {
-      return queryWithFallbacks(tile, PARTICIPANT_SELECTORS.selfTileControl).element !== null;
+    if (typeof tile.querySelectorAll !== 'function') {
+      // Minimal elements (tests): no way to tell nesting, so the first control decides.
+      return (
+        typeof tile.querySelector === 'function' &&
+        queryWithFallbacks(tile, PARTICIPANT_SELECTORS.selfTileControl).element !== null
+      );
+    }
+    {
+      for (const selector of PARTICIPANT_SELECTORS.selfTileControl.selectors) {
+        try {
+          for (const control of tile.querySelectorAll(selector)) {
+            if (belongsToTile(tile, control)) return true;
+          }
+        } catch {
+          continue;
+        }
+      }
     }
   } catch {
     // Ignore mock/query errors
@@ -346,6 +390,7 @@ export function extractParticipants(
         for (const labelSelector of PARTICIPANT_SELECTORS.tileNameLabel.selectors) {
           try {
             for (const labelEl of tile.querySelectorAll(labelSelector)) {
+              if (!belongsToTile(tile, labelEl)) continue;
               const raw =
                 labelEl.getAttribute('data-self-name') ??
                 labelEl.getAttribute('aria-label') ??

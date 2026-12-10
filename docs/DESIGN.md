@@ -773,6 +773,9 @@ notes" after Keep. Output language changes in Settings apply on the next regener
 - **Search in transcript** [SPEC]: 36 px field at top; matches highlighted `match-hl`; "3 of 12" + ↑↓.
 - **Echo-flagged lines** (ARCHITECTURE §8.1): hidden by default; "Show 2 possible echo lines" toggle
   reveals them in `muted` with a small "possible echo" label.
+- **Caption lines** (ADR-0015, added 2026-12-10): a line taken from Meet's captions, where people
+  talked over each other and the audio lost the words, carries the same small `muted` label
+  reading "from captions". Shown with the other lines, never hidden.
 - Click a line → plays from that point (video when available, otherwise audio, if retained) and
   highlights it while playing.
 - Read-only in Phase 1; editing is Phase 2 (D6).

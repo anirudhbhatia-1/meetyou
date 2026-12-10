@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | **Accepted** (Anirudh, 2026-12-09): captions as a signal, backend first; the Meet caption reader stays off until its selectors are checked in a live call |
+| Status | **Accepted** (Anirudh, 2026-12-09): captions as a signal, backend first; the Meet caption reader is on since 2026-12-09 (point 4) |
 | Date | 2026-12-09 |
 | Changes | PRD FR-SPK-04 (P2) is built now; `transcript_segments.source` gains `caption`; new table `caption_signals` (migration 0013) |
 | Related | [TRANSCRIPTION_REMAINING_PLAN.md](../TRANSCRIPTION_REMAINING_PLAN.md) part C · [ADR-0011](0011-video-screen-recording.md) (tab capture) · [ADR-0010](0010-meeting-bot.md) (notetaker) · AGENTS §2 |
@@ -32,9 +32,17 @@ carry the speaker's name with each line, for overlapping and off-screen speakers
    adds a caption line as a transcript line (`source: 'caption'`) where under 40% of its words appear
    in the stored remote text around it. Audio-derived text is never replaced. It stays off until the
    web and side panel show a "from captions" marker (DESIGN addition, to agree with Anirudh).
-4. **Caption reader off until verified.** The Meet adapter's caption reader is behind
-   `MEET_CAPTIONS_ENABLED = false` until its selectors are checked in a live call
-   (remaining plan part C step 1). No unverified DOM reading runs in users' browsers.
+   **On since 2026-12-10** (Anirudh: "make this perfect"): the web transcript labels such lines
+   "from captions" (DESIGN §12.5) and `infra/azure/apps.tf` sets `CAPTION_COMPLETENESS = "on"` for
+   the worker. A nine-voice synthetic test that day measured about 20% of words lost when people
+   talk over each other; the batch pass does not recover them, captions can.
+4. **Caption reader on (amended 2026-12-09, Anirudh: "fix all of them").** First kept behind
+   `MEET_CAPTIONS_ENABLED = false` until a live check. Now on: the region (`role=region` "Captions",
+   `jsname="tgaKEf"`), speaker (`.NWpY1d`) and text (`.ygicle`) selectors match a public caption
+   reader that checked them in a live Meet on 2026-12-04 (github.com/Mujaina/meet-selectors). The
+   row selector is still ours and unverified. Our first live call with captions on confirms them;
+   wrong pairings there mean turning the flag off again. Captions are read only while the user
+   has them on.
 5. **Captions must be on in Meet.** The user turns them on; a prompt in the side panel for 3+
    person calls is a later DESIGN item.
 

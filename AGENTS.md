@@ -398,11 +398,18 @@ Full provider research: [docs/STT_PREFLIGHT.md](docs/STT_PREFLIGHT.md).
   `mip_opt_out=true` to every request.
 - Deepgram streaming uses `endpointing=300` and `utterance_end_ms=1000` (min 1000, needs
   `interim_results`). One utterance can arrive as several `is_final` results before
-  `speech_final`; the gateway joins them into one line and stores it at `speech_final`,
-  `UtteranceEnd`, 3 s of quiet, 15 s length or stream close (`utterance.ts`, checked 2026-12-09).
+  `speech_final`, and `speech_final` itself fires after only 300 ms of silence (mid-sentence:
+  staging lines never passed 5 s). The gateway joins finals into one line and stores it at
+  `UtteranceEnd`, a 1 s gap between finals, 3 s of quiet, 15 s length or stream close, not at
+  `speech_final` (`utterance.ts`, checked 2026-12-09).
 - Deepgram `language=multi` (Nova-3) covers 55 languages since 2026-10-23 and `language_hint` only
   biases it: Hindi came out as Spanish or Japanese. Use a monolingual `language` (`en` / `hi`,
   mapped from "What people speak" in `deepgram-language.ts`); never `multi` (checked 2026-12-04).
+- Deepgram pre-recorded `detect_language` can be limited by repeating it (`detect_language=en&
+  detect_language=hi`); the answer is `results.channels[0].detected_language` with
+  `language_confidence`. Not available for streaming. The batch pass uses it when "What people
+  speak" is Auto (English only at confidence ≥ 0.8, else the Hindi model); live Auto stays `hi`
+  (docs/language-detection, checked 2026-12-10 on synthetic English, Hindi and Hinglish clips).
 - Gemini free tier: Google may train on the data and humans may review it, and its terms forbid
   personal information. Use the free key **only for development and testing** with synthetic audio
   or public licensed datasets — never real meetings, even with consent (ADR-0001 §7).

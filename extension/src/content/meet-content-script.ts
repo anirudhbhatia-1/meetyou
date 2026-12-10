@@ -13,13 +13,18 @@ import {
   generateSelectorHealthReport,
   type SelectorHealthReport,
 } from '../adapters/meet/health.ts';
-import { extractMeetingMetadata, type MeetingMetadata } from '../adapters/meet/metadata.ts';
+import {
+  cleanParticipantName,
+  extractMeetingMetadata,
+  type MeetingMetadata,
+} from '../adapters/meet/metadata.ts';
 import { MEET_CAPTIONS_ENABLED, observeCaptions } from '../adapters/meet/captions.ts';
 import { watchMissingMarks, type MarksWatchdog } from '../adapters/meet/marks-watchdog.ts';
 import { detectMuteState, observeMuteState } from '../adapters/meet/mute-signal.ts';
 import {
   detectParticipantTiles,
   nameHash,
+  tileElementCount,
   observeActiveSpeakers,
 } from '../adapters/meet/speaker-signal.ts';
 import { PILL_LAYOUT_KEY } from './pill-model.ts';
@@ -44,6 +49,8 @@ let healthRecheckTimer: ReturnType<typeof setTimeout> | null = null;
 /** Reports a call where no one is ever marked as talking (Meet changed its page); null outside calls. */
 let marksWatchdog: MarksWatchdog | null = null;
 let stopCaptionObserving: (() => void) | null = null;
+/** Caption speakers already added to the roster in this call (IDs only). */
+const captionRoster = new Set<string>();
 
 /**
  * Meet's ID for a caption speaker, as the talking marks use it (ADR-0015): the one roster entry
@@ -200,6 +207,8 @@ function applyRecordingState(value: unknown): void {
   // Everyone on screen when the recording starts, not up to 30 s later: someone who leaves early
   // would otherwise be missing, and a three-person call would look like a two-person one.
   if (snapshot.status === 'recording' && lastRecordingStatus !== 'recording') {
+    // Caption speakers seen before the recording were not kept by anyone: send them again.
+    captionRoster.clear();
     setTimeout(() => sendRosterNow?.(), 1_000);
   }
   lastRecordingStatus = snapshot.status;
@@ -290,6 +299,22 @@ function updateSignalObservers(state: string): void {
       stopCaptionObserving = observeCaptions(document, ({ speaker, text, at }) => {
         const participantId = captionSpeakerId(speaker);
         if (participantId === null) return;
+        // A caption speaker the tiles did not show (off screen, or tiles not read at all) still
+        // joins the roster under the same name-derived ID, so their lines can be named.
+        const named = cleanParticipantName(speaker, { tileLabel: true });
+        if (
+          participantId === `p_${nameHash(speaker.replace(/\s+/g, ' ').trim().toLowerCase())}` &&
+          named !== null &&
+          !named.isSelf &&
+          !captionRoster.has(participantId)
+        ) {
+          captionRoster.add(participantId);
+          notifyExtension({
+            type: 'meet.roster',
+            participants: [{ participantId, displayName: named.name }],
+            at,
+          });
+        }
         // AGENTS §7: caption text and names are never logged.
         notifyExtension({
           type: 'meet.caption',
@@ -310,6 +335,7 @@ function updateSignalObservers(state: string): void {
     marksWatchdog = null;
     stopCaptionObserving?.();
     stopCaptionObserving = null;
+    captionRoster.clear();
   }
 }
 
@@ -411,7 +437,14 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     const metadata = extractMeetingMetadata(document, window.location.href, { selfDisplayName });
     const healthReport = generateSelectorHealthReport(document, current.state);
     const muteState = detectMuteState(document);
-    sendResponse({ snapshot: current, metadata, healthReport, muteState });
+    // Counts only, for the participants-missing report: which step of reading tiles failed.
+    const tiles = detectParticipantTiles(document, { selfDisplayName });
+    const rosterCounts = {
+      tileCount: tileElementCount(document),
+      namedCount: tiles.length,
+      selfCount: tiles.filter((p) => p.isSelf).length,
+    };
+    sendResponse({ snapshot: current, metadata, healthReport, muteState, rosterCounts });
   } else if (message.target === 'content' && message.type === 'recording.state') {
     applyRecordingState(message);
   } else if (

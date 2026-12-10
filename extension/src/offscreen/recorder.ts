@@ -42,7 +42,15 @@ export interface RecorderEvents {
   /** A video fragment reached IndexedDB. */
   onVideoFragment(): void;
   onError(context: string, error: unknown): void;
+  /**
+   * Remote speech is being transcribed but Meet never showed another participant: names cannot
+   * be given (staging 2026-12-09). Called at most once per recording.
+   */
+  onNoParticipants?(info: { remoteLines: number; secondsInCall: number }): void;
 }
+
+/** Remote lines transcribed with nobody else on Meet's roster before `onNoParticipants` fires. */
+export const NO_PARTICIPANTS_MIN_LINES = 5;
 
 export interface Recorder {
   readonly sessionId: string;
@@ -253,6 +261,16 @@ export async function startRecorder(options: {
       },
       onServerMessage(message) {
         const segment = message.type === 'transcript.segment' ? message.segment : null;
+        if (segment?.lane === 'them') {
+          remoteLines += 1;
+          if (!rosterSeen && !noParticipantsReported && remoteLines >= NO_PARTICIPANTS_MIN_LINES) {
+            noParticipantsReported = true;
+            events.onNoParticipants?.({
+              remoteLines,
+              secondsInCall: Math.round((Date.now() - recordingStartedAt) / 1000),
+            });
+          }
+        }
         const speakerName =
           segment?.lane === 'them'
             ? speakerEvidence.nameFor(segment.startMs, segment.endMs)
@@ -277,6 +295,10 @@ export async function startRecorder(options: {
     return Math.max(0, Math.round(capture.nowMs() - delay));
   };
   let captionTimes: number[] = [];
+  const recordingStartedAt = Date.now();
+  let rosterSeen = false;
+  let remoteLines = 0;
+  let noParticipantsReported = false;
   /** `participant.joined` the first time a participant is seen, or when their name changes. */
   const noteJoined = (participantId: string, displayName: string, at: number): void => {
     if (!speakerEvidence.observeName(participantId, displayName)) return;
@@ -402,6 +424,7 @@ export async function startRecorder(options: {
     noteParticipants(participants, shownAt) {
       if (paused) return;
       const at = sessionAt(shownAt);
+      if (participants.length > 0) rosterSeen = true;
       for (const p of participants) noteJoined(p.participantId, p.displayName, at);
     },
     noteCaption(participantId, text, shownAt) {
