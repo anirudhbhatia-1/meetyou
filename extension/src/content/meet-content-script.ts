@@ -13,17 +13,16 @@ import {
   generateSelectorHealthReport,
   type SelectorHealthReport,
 } from '../adapters/meet/health.ts';
+import { extractMeetingMetadata, type MeetingMetadata } from '../adapters/meet/metadata.ts';
 import {
-  cleanParticipantName,
-  extractMeetingMetadata,
-  type MeetingMetadata,
-} from '../adapters/meet/metadata.ts';
-import { MEET_CAPTIONS_ENABLED, observeCaptions } from '../adapters/meet/captions.ts';
+  MEET_CAPTIONS_ENABLED,
+  observeCaptions,
+  resolveCaptionSpeaker,
+} from '../adapters/meet/captions.ts';
 import { watchMissingMarks, type MarksWatchdog } from '../adapters/meet/marks-watchdog.ts';
 import { detectMuteState, observeMuteState } from '../adapters/meet/mute-signal.ts';
 import {
   detectParticipantTiles,
-  nameHash,
   tileElementCount,
   observeActiveSpeakers,
 } from '../adapters/meet/speaker-signal.ts';
@@ -51,21 +50,6 @@ let marksWatchdog: MarksWatchdog | null = null;
 let stopCaptionObserving: (() => void) | null = null;
 /** Caption speakers already added to the roster in this call (IDs only). */
 const captionRoster = new Set<string>();
-
-/**
- * Meet's ID for a caption speaker, as the talking marks use it (ADR-0015): the one roster entry
- * with that name, else the adapter's name-derived ID; none when two people share the name or it
- * is the user (their speech is the `me` lane).
- */
-function captionSpeakerId(speaker: string): string | undefined | null {
-  const name = speaker.replace(/\s+/g, ' ').trim().toLowerCase();
-  const matches = detectParticipantTiles(document, { selfDisplayName }).filter(
-    (p) => p.displayName?.replace(/\s+/g, ' ').trim().toLowerCase() === name,
-  );
-  if (matches.some((p) => p.isSelf) || name === 'you') return null;
-  if (matches.length === 1) return matches[0]?.participantId;
-  return matches.length === 0 ? `p_${nameHash(name)}` : undefined;
-}
 /** Sends the roster now (a recording just started); null while not in a call. */
 let sendRosterNow: (() => void) | null = null;
 let lastRecordingStatus: string | null = null;
@@ -297,21 +281,20 @@ function updateSignalObservers(state: string): void {
     stopRosterWatching ??= watchRoster();
     if (MEET_CAPTIONS_ENABLED && stopCaptionObserving === null) {
       stopCaptionObserving = observeCaptions(document, ({ speaker, text, at }) => {
-        const participantId = captionSpeakerId(speaker);
+        const roster = detectParticipantTiles(document, { selfDisplayName });
+        const { participantId, rosterEntry } = resolveCaptionSpeaker(
+          speaker,
+          roster,
+          selfDisplayName,
+        );
         if (participantId === null) return;
         // A caption speaker the tiles did not show (off screen, or tiles not read at all) still
         // joins the roster under the same name-derived ID, so their lines can be named.
-        const named = cleanParticipantName(speaker, { tileLabel: true });
-        if (
-          participantId === `p_${nameHash(speaker.replace(/\s+/g, ' ').trim().toLowerCase())}` &&
-          named !== null &&
-          !named.isSelf &&
-          !captionRoster.has(participantId)
-        ) {
-          captionRoster.add(participantId);
+        if (rosterEntry !== null && !captionRoster.has(rosterEntry.participantId)) {
+          captionRoster.add(rosterEntry.participantId);
           notifyExtension({
             type: 'meet.roster',
-            participants: [{ participantId, displayName: named.name }],
+            participants: [rosterEntry],
             at,
           });
         }

@@ -16,9 +16,15 @@ import {
   cleanParticipantName,
   extractPeoplePanelParticipants,
   findParentParticipantTile,
+  idFromName,
+  isGroupBlock,
   isSelfParticipantTile,
+  nameHash,
+  namedPeopleIn,
 } from './metadata.ts';
 import { PARTICIPANT_SELECTORS, SPEAKER_SELECTORS } from './selectors.ts';
+
+export { nameHash };
 
 export interface ActiveSpeakerInfo {
   readonly participantId: string;
@@ -45,64 +51,6 @@ export interface ActiveSpeakerObserverOptions {
   readonly heartbeatMs?: number;
   readonly selfDisplayName?: string | null | (() => string | null | undefined);
 }
-
-/** FNV-1a (32-bit) as hex: stable per name within a call, not reversible at a glance. */
-export function nameHash(name: string): string {
-  let hash = 0x811c9dc5;
-  for (let i = 0; i < name.length; i++) {
-    hash ^= name.charCodeAt(i);
-    hash = Math.imul(hash, 0x01000193) >>> 0;
-  }
-  return hash.toString(16).padStart(8, '0');
-}
-
-/** Meet's own names for a tile's person: the "More options for <name>" label and `data-self-name`. */
-const STRONG_NAME_LABELS = PARTICIPANT_SELECTORS.tileNameLabel.selectors.filter(
-  (selector) => selector.includes('More options for') || selector === 'div[data-self-name]',
-);
-
-/** The different people named inside an element by Meet's own per-person labels. */
-function namedPeopleIn(element: Element): { displayName: string; isSelf: boolean }[] {
-  const people = new Map<string, { displayName: string; isSelf: boolean }>();
-  if (typeof element.querySelectorAll !== 'function') return [];
-  for (const selector of STRONG_NAME_LABELS) {
-    try {
-      for (const label of element.querySelectorAll(selector)) {
-        const selfAttr = label.getAttribute('data-self-name');
-        const cleaned = cleanParticipantName(selfAttr ?? label.getAttribute('aria-label'), {
-          tileLabel: true,
-        });
-        if (cleaned === null) continue;
-        const key = cleaned.name.toLowerCase();
-        const isSelf = cleaned.isSelf || selfAttr !== null || (people.get(key)?.isSelf ?? false);
-        people.set(key, { displayName: cleaned.name, isSelf });
-      }
-    } catch {
-      continue;
-    }
-  }
-  return [...people.values()];
-}
-
-/**
- * A "tile" that holds several people is a layout block, not a participant: without Meet's
- * participant ID on it, a tile selector (`div.oZRSLe`, the jscontroller, `data-allocation-id`) can
- * match the block around everyone. Read as one tile it took the first name and the user's own
- * controls, so the other person became "self" and the call had no remote participant (staging
- * 2026-12-09). Such a block is read person by person instead.
- */
-function isGroupBlock(tile: Element): boolean {
-  if (
-    tile.getAttribute('data-participant-id') !== null ||
-    tile.getAttribute('data-requested-participant-id') !== null
-  ) {
-    return false;
-  }
-  return namedPeopleIn(tile).length > 1;
-}
-
-const idFromName = (displayName: string): string =>
-  `p_${nameHash(displayName.toLowerCase().replace(/\s+/g, ' ').trim())}`;
 
 /** Inside a group block: the person whose own part of the page holds `element`, if it is clear. */
 function personAround(element: Element, block: Element): ActiveSpeakerInfo | null {
@@ -166,7 +114,7 @@ function extractTileIdentity(tile: Element): ActiveSpeakerInfo | null {
     participantId !== null
       ? participantId
       : displayName !== undefined
-        ? `p_${nameHash(displayName.toLowerCase().replace(/\s+/g, ' ').trim())}`
+        ? idFromName(displayName)
         : null;
 
   if (resolvedId === null) {

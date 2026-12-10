@@ -507,6 +507,54 @@ describe('extractParticipants', () => {
       { displayName: 'Gaurav Sankhla', isSelf: false },
     ]);
   });
+
+  it('does not mark everyone in an ID-less group block as self via a shared Reframe control', () => {
+    const getBlock = (): Element => blockRef;
+    const makeLabel = (name: string): Element =>
+      ({
+        textContent: '',
+        getAttribute: (attr: string) => (attr === 'aria-label' ? `More options for ${name}` : null),
+        closest: (sel: string) => (sel === 'div.oZRSLe' ? getBlock() : null),
+      }) as unknown as Element;
+
+    const nehaLabel = makeLabel('Neha Kapoor');
+    const anirudhLabel = makeLabel('Anirudh Bhatia');
+    const reframeBtn = {
+      textContent: '',
+      getAttribute: (attr: string) => (attr === 'aria-label' ? 'Reframe' : null),
+      closest: (sel: string) => (sel === 'div.oZRSLe' ? getBlock() : null),
+    } as unknown as Element;
+
+    const blockRef: Element = {
+      textContent: '',
+      getAttribute: () => null,
+      closest: () => null,
+      querySelector: () => null,
+      querySelectorAll: (sel: string) => {
+        if (sel.includes('More options for')) return [nehaLabel, anirudhLabel];
+        if (sel.includes('Reframe')) return [reframeBtn];
+        return [];
+      },
+    } as unknown as Element;
+
+    const dom = {
+      querySelector: () => null,
+      querySelectorAll: (sel: string) => {
+        if (sel === 'div.oZRSLe') return [blockRef];
+        if (sel.includes('More options for')) return [nehaLabel, anirudhLabel];
+        return [];
+      },
+    } as unknown as ParentNode;
+
+    expect(extractParticipants(dom)).toEqual([
+      { displayName: 'Neha Kapoor', isSelf: false },
+      { displayName: 'Anirudh Bhatia', isSelf: false },
+    ]);
+    expect(extractParticipants(dom, { selfDisplayName: 'Anirudh Bhatia' })).toEqual([
+      { displayName: 'Neha Kapoor', isSelf: false },
+      { displayName: 'Anirudh Bhatia', isSelf: true },
+    ]);
+  });
 });
 
 describe('extractMeetingMetadata', () => {
