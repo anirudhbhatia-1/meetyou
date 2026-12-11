@@ -228,6 +228,64 @@ function tileOwnerId(element: Element): string | null {
   }
 }
 
+/** FNV-1a (32-bit) as hex: stable per name within a call, not reversible at a glance. */
+export function nameHash(name: string): string {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < name.length; i++) {
+    hash ^= name.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193) >>> 0;
+  }
+  return hash.toString(16).padStart(8, '0');
+}
+
+/** Deterministic hash ID for a participant when Meet omits `data-participant-id`. */
+export const idFromName = (displayName: string): string =>
+  `p_${nameHash(displayName.toLowerCase().replace(/\s+/g, ' ').trim())}`;
+
+/** Meet's own names for a tile's person: the "More options for <name>" label and `data-self-name`. */
+const STRONG_NAME_LABELS = PARTICIPANT_SELECTORS.tileNameLabel.selectors.filter(
+  (selector) => selector.includes('More options for') || selector === 'div[data-self-name]',
+);
+
+/** The different people named inside an element by Meet's own per-person labels. */
+export function namedPeopleIn(element: Element): { displayName: string; isSelf: boolean }[] {
+  const people = new Map<string, { displayName: string; isSelf: boolean }>();
+  if (typeof element.querySelectorAll !== 'function') return [];
+  for (const selector of STRONG_NAME_LABELS) {
+    try {
+      for (const label of element.querySelectorAll(selector)) {
+        const selfAttr = label.getAttribute('data-self-name');
+        const cleaned = cleanParticipantName(selfAttr ?? label.getAttribute('aria-label'), {
+          tileLabel: true,
+        });
+        if (cleaned === null) continue;
+        const key = cleaned.name.toLowerCase();
+        const isSelf = cleaned.isSelf || selfAttr !== null || (people.get(key)?.isSelf ?? false);
+        people.set(key, { displayName: cleaned.name, isSelf });
+      }
+    } catch {
+      continue;
+    }
+  }
+  return [...people.values()];
+}
+
+/**
+ * A "tile" that holds several people is a layout block, not a participant: without Meet's
+ * participant ID on it, a tile selector (`div.oZRSLe`, the jscontroller, `data-allocation-id`) can
+ * match the block around everyone.
+ */
+export function isGroupBlock(tile: Element): boolean {
+  if (
+    typeof tile.getAttribute === 'function' &&
+    (tile.getAttribute('data-participant-id') !== null ||
+      tile.getAttribute('data-requested-participant-id') !== null)
+  ) {
+    return false;
+  }
+  return namedPeopleIn(tile).length > 1;
+}
+
 /**
  * Whether `element` describes `tile`'s own participant, not another participant nested inside
  * it. Some tile selectors (`div.oZRSLe`, `div[data-allocation-id]`, the jscontroller) can match a
@@ -385,6 +443,13 @@ export function extractParticipants(
           PARTICIPANT_SELECTORS.peoplePanelList.selectors.some((row) => tile.closest(row) !== null);
         if (inPeoplePanel) continue;
         seenTiles.add(tile);
+        if (isGroupBlock(tile)) {
+          for (const person of namedPeopleIn(tile)) {
+            upsert(person.displayName, person.isSelf);
+            recordSelfNameCandidate(person.displayName, 'tile', tile);
+          }
+          continue;
+        }
         const tileSelf = isSelfParticipantTile(tile);
         let foundInTile = false;
         for (const labelSelector of PARTICIPANT_SELECTORS.tileNameLabel.selectors) {
@@ -432,9 +497,12 @@ export function extractParticipants(
 
         if (cleaned !== null) {
           const tile = findParentParticipantTile(node);
+          const grouped = tile !== null && isGroupBlock(tile);
           upsert(
             cleaned.name,
-            cleaned.isSelf || selfAttr !== null || (tile !== null && isSelfParticipantTile(tile)),
+            cleaned.isSelf ||
+              selfAttr !== null ||
+              (tile !== null && !grouped && isSelfParticipantTile(tile)),
           );
           if (tile !== null) {
             recordSelfNameCandidate(cleaned.name, 'tile', tile);

@@ -6,7 +6,7 @@ pointer to where the full detail lives — the linked document stays the source 
 
 | Field | Value |
 |---|---|
-| Last updated | 2026-12-10 (Gaurav, Google Antigravity, synced S5-06 PR with main c432171) |
+| Last updated | 2026-12-11 (Gaurav, Google Antigravity, logged 3-participant Meet test on PR branch) |
 | Updated by | Gaurav (Google Antigravity) |
 | Repository | [anirudhbhatia-1/meetyou](https://github.com/anirudhbhatia-1/meetyou) — branches `main`, `anirudh`, `Gauravbro` |
 | Current stage | **Stage 4** complete in code; 2026-11-09 audit fixes landed; Stage-5 hardening planned (AUDIT §4); real Chrome/Meet checks pending (§7) |
@@ -208,6 +208,25 @@ Gaurav's S3-07..S3-11 — Gaurav should not start them).** **Stage 4 is complete
 ## 9. Session log
 
 Newest first. One entry per working session (either person).
+
+### 2026-12-10 — Gaurav (Google Antigravity) — Meet adapter review & edge-case fixes
+
+Reviewed Anirudh's 2026-12-09 Meet adapter changes (caption selectors, group blocks, roster report,
+and analytics event props) and fixed two edge cases found during review:
+
+- **Group blocks in `extractParticipants` (`metadata.ts`, `speaker-signal.ts`):** moved `nameHash`,
+  `idFromName`, `namedPeopleIn`, and `isGroupBlock` to `metadata.ts` (re-exporting `nameHash` from
+  `speaker-signal.ts`) so `extractParticipants` skips `isSelfParticipantTile` on multi-person
+  wrapper tiles lacking `data-participant-id` instead of marking remote people as self.
+- **Caption status suffixes (`captions.ts`, `meet-content-script.ts`):** added
+  `resolveCaptionSpeaker` so `"(You)"`, `"(Presenting)"`, and unbadged self names resolve cleanly
+  against the roster without emitting remote caption events for the user or hashing `"(Presenting)"`.
+- **Checks & live Meet testing:** verified `extension` TypeScript, Vitest (`34` files, `276` tests),
+  Prettier, ESLint on edited files, and rebuilt `extension/dist` (`build:staging`). Earlier 1-on-1
+  Meet test on `8835dff` passed; follow-up 3-participant Meet test (`2026-12-10` night, Meet `CC`
+  captions off) attributed speakers properly most of the time (1–2 fallbacks to `"Speaker"`) and
+  captured remote shared-screen audio cleanly (under `"Speaker"`). Live Meet `CC` captions
+  (`CAPTION_SELECTORS`) remain to be tested.
 
 ### 2026-12-10 — Anirudh (Claude Code) — Names: late first mark, two people marked together
 

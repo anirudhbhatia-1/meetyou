@@ -4,6 +4,8 @@
  * `caption.observed` and the worker uses it to name speakers and, behind a flag, to add words the
  * mixed audio track lost. Caption text and names are user content and never logged (AGENTS §7).
  */
+import { isSameDisplayName } from '../../account-storage.ts';
+import { cleanParticipantName, idFromName } from './metadata.ts';
 import { CAPTION_SELECTORS, type SelectorDescriptor } from './selectors.ts';
 
 /**
@@ -137,6 +139,61 @@ export class CaptionTracker {
     for (const key of current) settle(key, false);
     return out;
   }
+}
+
+export interface CaptionRosterEntry {
+  readonly participantId: string;
+  readonly displayName?: string;
+  readonly isSelf: boolean;
+}
+
+export interface ResolvedCaptionSpeaker {
+  /** Meet or hash ID, `null` for the user (skip: `me` lane), or `undefined` when ambiguous. */
+  readonly participantId: string | null | undefined;
+  /** Non-null when this speaker was absent from the tile roster and should join once. */
+  readonly rosterEntry: { readonly participantId: string; readonly displayName: string } | null;
+}
+
+/**
+ * Resolves a Meet caption speaker label against the current roster, trimming status suffixes like
+ * "(You)" and "(Presenting)" so self captions stay out of remote attribution and presenters still
+ * match their participant row.
+ */
+export function resolveCaptionSpeaker(
+  speaker: string,
+  roster: readonly CaptionRosterEntry[],
+  selfDisplayName?: string | null,
+): ResolvedCaptionSpeaker {
+  const cleaned = cleanParticipantName(speaker, { tileLabel: true });
+  const rawNormalized = speaker.replace(/\s+/g, ' ').trim();
+  const displayName = cleaned?.name ?? rawNormalized;
+  const normalizedName = displayName.toLowerCase();
+  if (normalizedName === '' || normalizedName === 'you' || cleaned?.isSelf === true) {
+    return { participantId: null, rosterEntry: null };
+  }
+  const matches = roster.filter(
+    (entry) => entry.displayName?.replace(/\s+/g, ' ').trim().toLowerCase() === normalizedName,
+  );
+  if (matches.some((entry) => entry.isSelf)) {
+    return { participantId: null, rosterEntry: null };
+  }
+  if (matches.length === 1) {
+    return { participantId: matches[0]?.participantId, rosterEntry: null };
+  }
+  if (matches.length > 1) {
+    return { participantId: undefined, rosterEntry: null };
+  }
+  if (selfDisplayName != null && isSameDisplayName(displayName, selfDisplayName)) {
+    return { participantId: null, rosterEntry: null };
+  }
+  if (cleaned === null) {
+    return { participantId: undefined, rosterEntry: null };
+  }
+  const participantId = idFromName(cleaned.name);
+  return {
+    participantId,
+    rosterEntry: { participantId, displayName: cleaned.name },
+  };
 }
 
 /** Reads the captions area every `CAPTION_POLL_MS` and reports settled lines. */

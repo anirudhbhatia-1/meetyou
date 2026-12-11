@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest';
 
-import { CaptionTracker, MEET_CAPTIONS_ENABLED, readCaptionTurns } from './captions.ts';
+import {
+  CaptionTracker,
+  MEET_CAPTIONS_ENABLED,
+  readCaptionTurns,
+  resolveCaptionSpeaker,
+} from './captions.ts';
+import { idFromName } from './metadata.ts';
 
 describe('CaptionTracker (ADR-0015)', () => {
   it('sends a caption turn once its text settles, from when it first appeared', () => {
@@ -75,5 +81,51 @@ describe('readCaptionTurns', () => {
       { speaker: 'Gaurav', text: 'haan main sun raha hoon' },
     ]);
     expect(MEET_CAPTIONS_ENABLED).toBe(true);
+  });
+});
+
+describe('resolveCaptionSpeaker', () => {
+  const roster = [
+    { participantId: 'spaces/x/neha', displayName: 'Neha Kapoor', isSelf: false },
+    { participantId: 'spaces/x/alice1', displayName: 'Alice', isSelf: false },
+    { participantId: 'spaces/x/alice2', displayName: 'Alice', isSelf: false },
+  ];
+
+  it('skips self captions including "(You)", localized "You", and account selfDisplayName', () => {
+    expect(resolveCaptionSpeaker('Gaurav (You)', roster)).toEqual({
+      participantId: null,
+      rosterEntry: null,
+    });
+    expect(resolveCaptionSpeaker('You', roster)).toEqual({
+      participantId: null,
+      rosterEntry: null,
+    });
+    expect(resolveCaptionSpeaker('Gaurav Sankhla', roster, '  gaurav   sankhla ')).toEqual({
+      participantId: null,
+      rosterEntry: null,
+    });
+  });
+
+  it('strips "(Presenting)" before matching the tile roster or building an off-screen hash', () => {
+    expect(resolveCaptionSpeaker('Neha Kapoor (Presenting)', roster)).toEqual({
+      participantId: 'spaces/x/neha',
+      rosterEntry: null,
+    });
+    const offscreenId = idFromName('Rohan Sharma');
+    expect(resolveCaptionSpeaker('Rohan Sharma (Presenting)', roster)).toEqual({
+      participantId: offscreenId,
+      rosterEntry: { participantId: offscreenId, displayName: 'Rohan Sharma' },
+    });
+  });
+
+  it('leaves ambiguous or rejected names undefined without inventing roster entries', () => {
+    expect(resolveCaptionSpeaker('Alice', roster)).toEqual({
+      participantId: undefined,
+      rosterEntry: null,
+    });
+    expect(resolveCaptionSpeaker('alice@example.com', roster)).toEqual({
+      participantId: undefined,
+      rosterEntry: null,
+    });
   });
 });
