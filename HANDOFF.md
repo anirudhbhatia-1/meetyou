@@ -6,7 +6,7 @@ pointer to where the full detail lives — the linked document stays the source 
 
 | Field | Value |
 |---|---|
-| Last updated | 2026-12-10 (Gaurav, Google Antigravity, Meet adapter review fixes) |
+| Last updated | 2026-12-11 (Gaurav, Google Antigravity, logged 3-participant Meet test on PR branch) |
 | Updated by | Gaurav (Google Antigravity) |
 | Repository | [anirudhbhatia-1/meetyou](https://github.com/anirudhbhatia-1/meetyou) — branches `main`, `anirudh`, `Gauravbro` |
 | Current stage | **Stage 4** complete in code; 2026-11-09 audit fixes landed; Stage-5 hardening planned (AUDIT §4); real Chrome/Meet checks pending (§7) |
@@ -221,9 +221,12 @@ and analytics event props) and fixed two edge cases found during review:
 - **Caption status suffixes (`captions.ts`, `meet-content-script.ts`):** added
   `resolveCaptionSpeaker` so `"(You)"`, `"(Presenting)"`, and unbadged self names resolve cleanly
   against the roster without emitting remote caption events for the user or hashing `"(Presenting)"`.
-- **Checks & status:** verified `extension` TypeScript, Vitest, Prettier, ESLint on edited files,
-  and rebuilt `extension/dist` (`build:staging`); 1-on-1 Meet test on `8835dff` passed before this
-  fix, 3+ person call with captions pending.
+- **Checks & live Meet testing:** verified `extension` TypeScript, Vitest (`34` files, `276` tests),
+  Prettier, ESLint on edited files, and rebuilt `extension/dist` (`build:staging`). Earlier 1-on-1
+  Meet test on `8835dff` passed; follow-up 3-participant Meet test (`2026-12-10` night, Meet `CC`
+  captions off) attributed speakers properly most of the time (1–2 fallbacks to `"Speaker"`) and
+  captured remote shared-screen audio cleanly (under `"Speaker"`). Live Meet `CC` captions
+  (`CAPTION_SELECTORS`) remain to be tested.
 
 ### 2026-12-10 — Anirudh (Claude Code) — Names: late first mark, two people marked together
 
