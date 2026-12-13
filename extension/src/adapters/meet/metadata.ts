@@ -34,7 +34,9 @@ const UI_JUNK_REGEX =
   /(?:sound settings|visual_effects|more_vert|frame_person|reframe|effects|full video|microphone|camera|options for|backgrounds and effects)/i;
 
 // Regex to match Meet self / status suffixes, e.g. "Gaurav (You)", "Alex (Presenting)"
-const STATUS_SUFFIX_REGEX = /\s*\((?:you|presenting|presentation|external)\)/i;
+// Global: Meet can stack tags ("Alex (External) (Presenting)"); a leftover tag would change the
+// name and its name-derived ID.
+const STATUS_SUFFIX_REGEX = /\s*\((?:you|presenting|presentation|external)\)/gi;
 const SELF_SUFFIX_REGEX = /\s*\(you\)/i;
 const HTML_TAGS_REGEX = /<[^>]*>/g;
 

@@ -94,6 +94,14 @@ describe('cleanParticipantName', () => {
     expect(res).toEqual({ name: 'Gaurav Sankhla', isSelf: true });
   });
 
+  it('strips stacked status tags, so the name and its derived ID stay the same', () => {
+    expect(cleanParticipantName('Bob (External) (Presenting)')).toEqual({
+      name: 'Bob',
+      isSelf: false,
+    });
+    expect(cleanParticipantName('Bob (Presenting) (You)')).toEqual({ name: 'Bob', isSelf: true });
+  });
+
   it('strips "(Presenting)" suffix and keeps isSelf false', () => {
     const res = cleanParticipantName('Bob (Presenting)');
     expect(res).toEqual({ name: 'Bob', isSelf: false });

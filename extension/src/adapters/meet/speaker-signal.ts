@@ -19,12 +19,9 @@ import {
   idFromName,
   isGroupBlock,
   isSelfParticipantTile,
-  nameHash,
   namedPeopleIn,
 } from './metadata.ts';
 import { PARTICIPANT_SELECTORS, SPEAKER_SELECTORS } from './selectors.ts';
-
-export { nameHash };
 
 export interface ActiveSpeakerInfo {
   readonly participantId: string;
@@ -207,7 +204,7 @@ export function detectActiveSpeakers(
     if (identified?.isSelf) return { ...speaker, isSelf: true };
 
     const name = speaker.displayName?.toLowerCase();
-    if (name === undefined || speaker.participantId !== `p_${nameHash(name)}`) return speaker;
+    if (name === undefined || speaker.participantId !== idFromName(name)) return speaker;
     if (panel.filter((person) => person.displayName.toLowerCase() === name).length !== 1) {
       return speaker;
     }
@@ -292,7 +289,7 @@ function collectRoster(
   const stableIdsByName = new Map<string, Set<string>>();
   for (const { element, displayName, isSelf } of panel) {
     const name = displayName.toLowerCase();
-    const fallbackId = `p_${nameHash(name)}`;
+    const fallbackId = idFromName(name);
     const id =
       element.getAttribute('data-participant-id') ||
       element.getAttribute('data-requested-participant-id');
@@ -316,7 +313,7 @@ function collectRoster(
   }
 
   for (const [name, ids] of stableIdsByName) {
-    const fallbackId = `p_${nameHash(name)}`;
+    const fallbackId = idFromName(name);
     const fallback = people.get(fallbackId);
     if (fallback?.displayName?.toLowerCase() !== name || ids.has(fallbackId)) continue;
     people.delete(fallbackId);
