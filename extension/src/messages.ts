@@ -68,6 +68,13 @@ export type BackgroundMessage =
     }
   /** Every uploadable video fragment is uploaded; the offscreen document may close (ADR-0011). */
   | { target: 'background'; type: 'capture.upload_idle' }
+  | {
+      target: 'background';
+      type: 'capture.audio_started';
+      sessionId: string;
+      codec: 'opus' | 'pcm16';
+    }
+  | { target: 'background'; type: 'capture.audio_drained'; sessionId: string; complete: boolean }
   /** The access-token borrow failed signed-out / succeeded again (DESIGN §9 "Signed out"). */
   | { target: 'background'; type: 'capture.auth_lost' }
   | { target: 'background'; type: 'capture.auth_restored' }
@@ -294,6 +301,32 @@ const SIMPLE_BACKGROUND = new Set<string>([
 export function parseBackgroundMessage(message: unknown): BackgroundMessage | null {
   if (!isRecord(message) || message.target !== 'background') return null;
   if (typeof message.type !== 'string') return null;
+  if (
+    message.type === 'capture.audio_started' &&
+    typeof message.sessionId === 'string' &&
+    message.sessionId !== '' &&
+    (message.codec === 'opus' || message.codec === 'pcm16')
+  ) {
+    return {
+      target: 'background',
+      type: message.type,
+      sessionId: message.sessionId,
+      codec: message.codec,
+    };
+  }
+  if (
+    message.type === 'capture.audio_drained' &&
+    typeof message.sessionId === 'string' &&
+    message.sessionId !== '' &&
+    typeof message.complete === 'boolean'
+  ) {
+    return {
+      target: 'background',
+      type: message.type,
+      sessionId: message.sessionId,
+      complete: message.complete,
+    };
+  }
   if (SIMPLE_BACKGROUND.has(message.type)) {
     return { target: 'background', type: message.type } as BackgroundMessage;
   }

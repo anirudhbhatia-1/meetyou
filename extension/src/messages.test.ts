@@ -178,6 +178,26 @@ describe('message parsers', () => {
     expect(parseCaptureStopReply({ uploading: true })).toBeNull();
   });
 
+  it('validates the recovery codec, session and drain outcome', () => {
+    const start = {
+      target: 'background',
+      type: 'capture.audio_started',
+      sessionId: 'ses_a',
+      codec: 'pcm16',
+    };
+    const drain = {
+      target: 'background',
+      type: 'capture.audio_drained',
+      sessionId: 'ses_a',
+      complete: false,
+    };
+    expect(parseBackgroundMessage(start)).toEqual(start);
+    expect(parseBackgroundMessage(drain)).toEqual(drain);
+    expect(parseBackgroundMessage({ ...start, codec: 'mp3' })).toBeNull();
+    expect(parseBackgroundMessage({ ...drain, sessionId: '' })).toBeNull();
+    expect(parseBackgroundMessage({ ...drain, complete: 'false' })).toBeNull();
+  });
+
   it('parses the video upload messages (ADR-0011 §3.3)', () => {
     expect(parseBackgroundMessage({ target: 'background', type: 'capture.upload_idle' })).toEqual({
       target: 'background',

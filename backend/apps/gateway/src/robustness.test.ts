@@ -279,6 +279,105 @@ describe('gateway robustness (code review 2026-11-05)', () => {
     expect(ended[0]?.getTime()).toBeLessThanOrEqual(leftAt);
   });
 
+  describe('end time', () => {
+    const MINUTE = 60_000;
+
+    async function endedSink() {
+      const ended: Date[] = [];
+      const sink = {
+        segments: () => Promise.resolve(),
+        usage: () => Promise.resolve(),
+        videoPart: () => Promise.resolve(),
+        ended: (_target: unknown, endedAt: Date) => {
+          ended.push(endedAt);
+          return Promise.resolve();
+        },
+      };
+      const { base } = await start(new MemoryChunkStore(), null, 60_000, { sink });
+      return { base, ended };
+    }
+
+    async function end(client: Awaited<ReturnType<typeof connectSession>>, at: number) {
+      client.socket.send(JSON.stringify({ type: 'control', action: 'end', at }));
+      expect(await client.closed).toBe(1000);
+    }
+
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it('a normal Stop ends the meeting now', async () => {
+      const { base, ended } = await endedSink();
+      const client = await connectSession(base);
+      await until(() => client.messages.some((m) => m.type === 'ready'));
+      client.sendFrames('them', 0, 9);
+      const before = Date.now();
+      await end(client, 1_000);
+      expect(ended[0]?.getTime()).toBeGreaterThanOrEqual(before);
+      expect(ended[0]?.getTime()).toBeLessThanOrEqual(Date.now());
+    });
+
+    it('a Stop long after a pause still ends the meeting now', async () => {
+      const { base, ended } = await endedSink();
+      const client = await connectSession(base);
+      await until(() => client.messages.some((m) => m.type === 'ready'));
+      client.sendFrames('them', 0, 9);
+      client.socket.send(JSON.stringify({ type: 'control', action: 'pause', at: 1_000 }));
+      await until(() => client.messages.some((m) => m.type === 'ack'));
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(Date.now() + 10 * MINUTE);
+      const now = Date.now();
+      await end(client, 10 * MINUTE + 1_000);
+      expect(ended[0]?.getTime()).toBe(now);
+    });
+
+    it('audio replayed long after an interruption does not stretch the meeting', async () => {
+      const { base, ended } = await endedSink();
+      const startedAt = Date.now();
+      const first = await connectSession(base);
+      await until(() => first.messages.some((m) => m.type === 'ready'));
+      first.sendFrames('them', 0, 9);
+      // Flushes the chunk, as the client's buffer would otherwise replay these frames too.
+      first.socket.send(JSON.stringify({ type: 'control', action: 'pause', at: 1_000 }));
+      await until(() => first.messages.some((m) => m.type === 'ack'));
+      first.socket.terminate();
+      await first.closed;
+
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(Date.now() + 20 * MINUTE);
+      const { streamToken = '' } = await post(
+        `${base}/v1/dev/sessions/${first.sessionId}/stream-token`,
+      );
+      const socket = new WebSocket(base.replace('http', 'ws') + '/v1/stream', [
+        SUBPROTOCOL,
+        `token.${streamToken}`,
+      ]);
+      const messages: ServerMessage[] = [];
+      socket.on('message', (data) => messages.push(ServerMessage.parse(JSON.parse(String(data)))));
+      const closed = new Promise<number>((resolve) => socket.once('close', resolve));
+      await new Promise((resolve) => socket.once('open', resolve));
+      socket.send(
+        JSON.stringify({
+          type: 'hello',
+          protocolVersion: 1,
+          sessionId: first.sessionId,
+          resumeFrom: { me: -1, them: 9 },
+          format: { codec: 'pcm16', sampleRate: 16000, channels: 1, frameMs: 100 },
+        }),
+      );
+      await until(() => messages.some((m) => m.type === 'ready'));
+      for (let seq = 10; seq <= 19; seq++) {
+        socket.send(encodeAudioFrame({ lane: 'them', seq, captureMs: seq * 100, payload: PCM }));
+      }
+      socket.send(JSON.stringify({ type: 'control', action: 'end', at: 2_000 }));
+      expect(await closed).toBe(1000);
+
+      // Real time passed is well under a minute, so the end stays near the recorded audio.
+      expect(ended[0]?.getTime()).toBeLessThan(startedAt + 2 * MINUTE);
+      expect(ended[0]?.getTime()).toBeGreaterThanOrEqual(startedAt + 2_000);
+    });
+  });
+
   it('does not end a session that never streamed audio', async () => {
     const ended: Date[] = [];
     const sink = {

@@ -27,38 +27,44 @@ export const UTTERANCE_GAP_MS = 1_000;
  */
 export class UtteranceBuffer {
   #parts: SttResult[] = [];
+  #merged: SttResult | null = null;
 
   /**
-   * Adds a final result; returns a finished utterance to store now, or null. After a pause the
-   * earlier utterance is returned and `result` stays held as the start of the next one.
+   * Adds a final result; returns a finished utterance to store now, or null. After a pause or a
+   * change in word availability, the earlier utterance is returned and `result` stays held.
    */
   add(result: SttResult): SttResult | null {
-    if (result.speechFinal === undefined) {
-      // Providers without utterance ends: each final is whole (anything held goes with it).
-      this.#parts.push(result);
-      return this.flush();
-    }
     const before = this.peek();
-    if (before !== null && result.startMs - before.endMs >= UTTERANCE_GAP_MS) {
-      const done = this.flush();
-      this.#parts.push(result);
-      return done;
-    }
+    const first = this.#parts[0];
+    // A speaker split reconstructs text from the words, so text-only finals need their own row.
+    const hasWords = (result.words?.length ?? 0) > 0;
+    const heldHasWords = (before?.words?.length ?? 0) > 0;
+    const done =
+      before !== null &&
+      (first?.speechFinal === undefined ||
+        heldHasWords !== hasWords ||
+        (result.speechFinal !== undefined && result.startMs - before.endMs >= UTTERANCE_GAP_MS))
+        ? this.flush()
+        : null;
     this.#parts.push(result);
+    this.#merged = null;
+    if (done !== null) return done;
+    if (result.speechFinal === undefined) return this.flush();
     const held = this.peek();
     if (held !== null && held.endMs - held.startMs >= MAX_UTTERANCE_MS) return this.flush();
     return null;
   }
 
-  /** The utterance held so far, or null; not removed. */
+  /** The held utterance, reused until its parts change. Callers use it read-only. */
   peek(): SttResult | null {
-    return merge(this.#parts);
+    return (this.#merged ??= merge(this.#parts));
   }
 
   /** Removes and returns the held utterance (end signal, timeout, stream close). */
   flush(): SttResult | null {
-    const merged = merge(this.#parts);
+    const merged = this.peek();
     this.#parts = [];
+    this.#merged = null;
     return merged;
   }
 }

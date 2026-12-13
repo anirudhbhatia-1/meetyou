@@ -14,6 +14,7 @@ import type { FrameStore } from './frame-store.ts';
 export interface SocketLike {
   binaryType: BinaryType;
   readonly bufferedAmount: number;
+  readonly readyState?: number;
   send(data: string | Uint8Array<ArrayBuffer>): void;
   close(code?: number): void;
   onopen: ((event: Event) => void) | null;
@@ -36,6 +37,8 @@ export interface StreamClientOptions {
   getToken(): Promise<string>;
   /** Payload format of the frames in `store`; sent in `hello` (ADR-0003). */
   format?: AudioFormat;
+  /** A replay starts from the remaining local rows, so the gateway may already be further ahead. */
+  replay?: boolean;
   store: FrameStore;
   openSocket: OpenSocket;
   onLink(link: StreamLink): void;
@@ -62,6 +65,7 @@ const SEND_BATCH = 50;
 const HIGH_WATER_BYTES = 512 * 1024;
 const PING_MS = 15_000;
 const MAX_BACKOFF_MS = 30_000;
+const SOCKET_OPEN = 1;
 
 const LANES: readonly Lane[] = ['me', 'them'];
 
@@ -128,7 +132,7 @@ export class StreamClient {
    */
   event(event: CaptureEvent): void {
     const message: ClientMessage = { type: 'event', seq: this.#eventSeq++, event };
-    if (!this.#online) {
+    if (!this.#online || !this.#sendJson(message)) {
       // Speaker signals are many and only help naming: a long outage keeps the first ones.
       if (
         event.type === 'speaker.active' &&
@@ -139,16 +143,13 @@ export class StreamClient {
       this.#pendingControls.push(message);
       return;
     }
-    this.#sendJson(message);
   }
 
-  control(action: 'pause' | 'resume' | 'end', at: number): void {
+  control(action: 'pause' | 'resume', at: number): void {
     const message: ClientMessage = { type: 'control', action, at };
-    if (!this.#online && action !== 'end') {
+    if (!this.#sendJson(message)) {
       this.#pendingControls.push(message);
-      return;
     }
-    this.#sendJson(message);
   }
 
   /**
@@ -158,7 +159,7 @@ export class StreamClient {
    * because the network was down at the moment the user stopped (FR-CAP-07). Frames still
    * unacknowledged at the deadline stay in the store for recovery (FR-CAP-08).
    */
-  async stop(at: number, timeoutMs = 10_000): Promise<{ unacked: number }> {
+  async stop(at: number, timeoutMs = 10_000): Promise<{ unacked: number; endSent: boolean }> {
     let timedOut = false;
     const timer = this.#timers.setTimeout(() => {
       timedOut = true;
@@ -170,9 +171,10 @@ export class StreamClient {
     while (!done() && !(this.#endSent && this.#allAcked())) {
       await this.#waitUntil(() => done() || (this.#online && this.#allSent()));
       if (done()) break;
+      if (!this.#online || !this.#allSent()) continue;
       if (!this.#endSent) {
-        this.#endSent = true;
-        this.control('end', at);
+        this.#endSent = this.#sendJson({ type: 'control', action: 'end', at });
+        if (!this.#endSent) continue;
       }
       await this.#waitUntil(() => done() || this.#allAcked() || !this.#online);
     }
@@ -186,6 +188,7 @@ export class StreamClient {
     this.#online = false;
     this.#o.onLink('off');
     return {
+      endSent: this.#endSent,
       unacked: LANES.reduce((n, l) => n + Math.max(0, this.#written[l] - this.#acked[l]), 0),
     };
   }
@@ -226,13 +229,21 @@ export class StreamClient {
       return;
     }
     if (this.#stopped) return;
-    const socket = this.#o.openSocket(this.#o.streamUrl, [
-      SUBPROTOCOL,
-      `${TOKEN_PROTOCOL_PREFIX}${token}`,
-    ]);
+    let socket: SocketLike;
+    try {
+      socket = this.#o.openSocket(this.#o.streamUrl, [
+        SUBPROTOCOL,
+        `${TOKEN_PROTOCOL_PREFIX}${token}`,
+      ]);
+    } catch (error: unknown) {
+      this.#o.onError?.('stream socket failed', error);
+      this.#scheduleReconnect();
+      return;
+    }
     socket.binaryType = 'arraybuffer';
     this.#socket = socket;
     socket.onopen = () => {
+      if (this.#socket !== socket) return;
       this.#sendJson({
         type: 'hello',
         protocolVersion: PROTOCOL_VERSION,
@@ -241,21 +252,30 @@ export class StreamClient {
         format: this.#o.format ?? PCM16_FORMAT,
       });
     };
-    socket.onmessage = (event) => this.#onMessage(event.data as unknown);
-    socket.onerror = () => undefined;
-    socket.onclose = () => {
-      if (this.#socket !== socket) return;
-      this.#socket = null;
-      this.#online = false;
-      this.#timers.clearTimeout(this.#pingTimer);
-      this.#wake();
-      // After a completed `end` the gateway closes the session and a reconnect would be refused;
-      // a drop before every frame was acknowledged reconnects and ends again.
-      if (!this.#endSent || !this.#allAcked()) {
-        this.#endSent = false;
-        this.#scheduleReconnect();
-      }
+    socket.onmessage = (event) => {
+      if (this.#socket === socket) this.#onMessage(socket, event.data as unknown);
     };
+    socket.onerror = () => undefined;
+    socket.onclose = () => this.#disconnect(socket);
+  }
+
+  #disconnect(socket: SocketLike): void {
+    if (this.#socket !== socket) return;
+    this.#socket = null;
+    this.#online = false;
+    this.#timers.clearTimeout(this.#pingTimer);
+    // After a completed `end` the gateway closes the session and a reconnect would be refused;
+    // a drop before every frame was acknowledged reconnects and ends again.
+    if (!this.#endSent || !this.#allAcked()) {
+      this.#endSent = false;
+      this.#scheduleReconnect();
+    }
+    this.#wake();
+  }
+
+  #retrySocket(socket: SocketLike): void {
+    this.#disconnect(socket);
+    socket.close();
   }
 
   #scheduleReconnect(): void {
@@ -267,7 +287,7 @@ export class StreamClient {
     this.#reconnectTimer = this.#timers.setTimeout(() => void this.#connect(), delay);
   }
 
-  #onMessage(data: unknown): void {
+  #onMessage(socket: SocketLike, data: unknown): void {
     if (typeof data !== 'string') return;
     let parsed: ServerMessage;
     try {
@@ -283,20 +303,41 @@ export class StreamClient {
     }
 
     switch (parsed.type) {
-      case 'ready':
-        this.#attempt = 0;
+      case 'ready': {
+        if (this.#online) return;
+        // The protocol fixes the sample rate, channels and frame duration in the schema.
+        if (
+          parsed.sessionId !== this.#o.sessionId ||
+          parsed.acceptedFormat.codec !== (this.#o.format ?? PCM16_FORMAT).codec ||
+          (!this.#o.replay && LANES.some((lane) => parsed.durableUpTo[lane] > this.#written[lane]))
+        ) {
+          this.#o.onError?.('gateway ready mismatch', undefined);
+          this.#retrySocket(socket);
+          return;
+        }
         this.#online = true;
         for (const lane of LANES) {
           void this.#acknowledge(lane, parsed.durableUpTo[lane]);
           this.#sent[lane] = parsed.durableUpTo[lane];
         }
+        if (this.#allSent()) this.#attempt = 0;
         this.#o.onLink('online');
         this.#schedulePing();
-        for (const message of this.#pendingControls.splice(0)) this.#sendJson(message);
+        let sentControls = 0;
+        for (const message of this.#pendingControls) {
+          if (!this.#sendJson(message)) break;
+          sentControls += 1;
+        }
+        this.#pendingControls.splice(0, sentControls);
         for (const lane of LANES) void this.#pump(lane);
+        this.#wake();
         break;
+      }
       case 'ack':
-        void this.#acknowledge(parsed.lane, parsed.upToSeq);
+        // A write from the previous connection can finish before this socket gets ready.
+        if (this.#online && parsed.upToSeq <= this.#sent[parsed.lane]) {
+          void this.#acknowledge(parsed.lane, parsed.upToSeq);
+        }
         break;
       case 'error':
         this.#o.onError?.(`gateway error ${parsed.code}`, parsed.retryable);
@@ -330,20 +371,31 @@ export class StreamClient {
       while (this.#online && this.#sent[lane] < this.#written[lane]) {
         const socket = this.#socket;
         if (socket === null) break;
-        const batch = await this.#o.store.after(lane, this.#sent[lane], SEND_BATCH);
+        let batch;
+        try {
+          batch = await this.#o.store.after(lane, this.#sent[lane], SEND_BATCH);
+        } catch (error: unknown) {
+          if (this.#socket !== socket) continue;
+          this.#o.onError?.('buffer read failed', error);
+          this.#retrySocket(socket);
+          break;
+        }
+        // A new connection can become ready while the IndexedDB read is pending. Re-read from
+        // its durable position in this pump because the new ready handler could not start one.
+        if (this.#socket !== socket) continue;
         if (batch.length === 0) break;
         for (const frame of batch) {
-          if (!this.#online || this.#socket !== socket) return;
-          socket.send(encodeAudioFrame(frame) as Uint8Array<ArrayBuffer>);
+          if (!this.#send(socket, encodeAudioFrame(frame) as Uint8Array<ArrayBuffer>)) break;
           this.#sent[lane] = frame.seq;
         }
+        if (this.#allSent()) this.#attempt = 0;
         this.#wake();
-        while (this.#online && socket.bufferedAmount > HIGH_WATER_BYTES) {
+        while (this.#socket === socket && socket.bufferedAmount > HIGH_WATER_BYTES) {
           await new Promise<void>((resolve) => this.#timers.setTimeout(resolve, 50));
         }
       }
     } catch (error: unknown) {
-      this.#o.onError?.('buffer read failed', error);
+      this.#o.onError?.('audio encoding failed', error);
     } finally {
       this.#pumping[lane] = false;
     }
@@ -357,9 +409,23 @@ export class StreamClient {
     }, PING_MS);
   }
 
-  #sendJson(message: ClientMessage): void {
-    if (this.#socket !== null && (this.#online || message.type === 'hello')) {
-      this.#socket.send(JSON.stringify(message));
+  #sendJson(message: ClientMessage): boolean {
+    const socket = this.#socket;
+    if (socket === null || (!this.#online && message.type !== 'hello')) return false;
+    return this.#send(socket, JSON.stringify(message));
+  }
+
+  #send(socket: SocketLike, data: string | Uint8Array<ArrayBuffer>): boolean {
+    if (this.#socket !== socket) return false;
+    try {
+      if (socket.readyState === undefined || socket.readyState === SOCKET_OPEN) {
+        socket.send(data);
+        return true;
+      }
+    } catch (error: unknown) {
+      this.#o.onError?.('stream send failed', error);
     }
+    this.#retrySocket(socket);
+    return false;
   }
 }

@@ -6,8 +6,8 @@ pointer to where the full detail lives — the linked document stays the source 
 
 | Field | Value |
 |---|---|
-| Last updated | 2026-12-11 (Gaurav, Google Antigravity, logged 3-participant Meet test on PR branch) |
-| Updated by | Gaurav (Google Antigravity) |
+| Last updated | 2026-12-14 (Anirudh, Claude Code, QA fixes for audio recovery) |
+| Updated by | Anirudh (Claude Code) |
 | Repository | [anirudhbhatia-1/meetyou](https://github.com/anirudhbhatia-1/meetyou) — branches `main`, `anirudh`, `Gauravbro` |
 | Current stage | **Stage 4** complete in code; 2026-11-09 audit fixes landed; Stage-5 hardening planned (AUDIT §4); real Chrome/Meet checks pending (§7) |
 
@@ -208,6 +208,102 @@ Gaurav's S3-07..S3-11 — Gaurav should not start them).** **Stage 4 is complete
 ## 9. Session log
 
 Newest first. One entry per working session (either person).
+
+### 2026-12-14 — Anirudh (Claude Code) — QA fixes for audio recovery
+
+Fixes on top of the uncommitted recovery change (nothing committed). A malformed entry in
+`minutes.audioRecovery` no longer blocks every recording: reads keep valid entries and the next
+write saves the cleaned list. Local audio is now cleaned at every service-worker start while no
+offscreen document exists (`pruneLocalAudio`): checkpoints older than 7 days (any account) go with
+their frames, and frames with no checkpoint go too; a session the panel is replaying (its Web Lock)
+is skipped. The gateway ends a meeting no later than its recorded audio (or the `end` time) plus
+30 s (`END_AFTER_AUDIO_MS`), anchored on the registry's `createdAt` and live frames, so a late
+replay no longer stretches the meeting; a normal Stop still ends at "now". Replay sends `end` at
+the end of its local audio and gets a backlog-sized deadline (10 s + 10 ms per frame, at most 10
+minutes). Batch lines cut only by a pause keep their voice cluster. DESIGN §9 Error and Crash
+recovery rows now describe the shipped panel UI. `MemoryFrameStore.count()` stays: 12 stream-client
+test assertions use it.
+
+`pnpm check` passed (Postgres tests skipped without `TEST_PG_URL`). Unverified: the IndexedDB key
+cursor in `audioSessionIds` (no IndexedDB in unit tests), cleanup and replay in real Chrome, and
+the end time when the registry record was rebuilt from the database or the replay has no local
+frames after a gateway restart (both still end at "now").
+
+### 2026-12-14 — Anirudh (Claude Code) — Merged main, review of Gaurav's adapter fixes
+
+Fast-forwarded `anirudh` to `main` (`31d8aa3`, Gaurav's group-block and caption-tag fixes) under
+the uncommitted recovery work; only this file needed both sides kept. Review of his change found
+no wrong-name bug. Three clean-ups, at Anirudh's request: status tags are now stripped globally
+(`"Alex (External) (Presenting)"` kept the second tag, so the name-derived ID differed from the
+tile's), the three hand-built `p_<hash>` fallback IDs in `speaker-signal.ts` use `idFromName`, and
+the unused `nameHash` re-export is gone. Still open: the caption reader has not been run with Meet
+captions on; nothing here is committed, deployed or tested in a real call.
+
+### 2026-12-13 — Anirudh (Codex) — Independent QA and recovery fixes
+
+The [review and optimization plan](docs/AUDIT-2026-12-13.md) covers the local changes since
+`8835dff`. A lost Start reply now triggers Stop so the recorder cannot continue behind an error
+screen. Failed writes no longer strand subsequent frames. Recovery checks the account and session
+at startup, and late credential refreshes cannot overwrite a new sign-in. Live and batch timestamps
+account for pause boundaries and word ranges. Recovering a speaker split below the rewrite threshold
+preserves unrelated live text and references. The worker calculates speaker turns once per pass.
+
+Headless Chrome replayed 24,028 synthetic frames across Opus and PCM16 after full browser restarts
+against a local gateway with STT disabled. `pnpm check` passed with local Redis (1,056 passed,
+two skipped without `TEST_PG_URL`). Both builds and strict unused checks passed. Still open
+are the real-Postgres rename races, abrupt crash and offline Stop drills, gateway takeover during
+finalization and a consented scripted Meet. No deployment or real meeting access.
+
+### 2026-12-13 — Anirudh (Codex) — P0 audio recovery and speaker attribution review
+
+Live capture checks the session, codec and durable positions before pruning buffered frames.
+Replay can resume beyond the remaining local rows. A failed buffer read or socket send triggers
+reconnection during drain. A successful live drain waits for session-scoped local audio cleanup
+before the worker forgets the checkpoint. Synthetic Chrome panel checks covered offline retry, closed meetings,
+discard and account isolation in both themes with a fake gateway.
+
+Live and batch speaker splits now require timed words to cover the provider text in order.
+Incomplete timings preserve the full text, and ambiguous turns can remain unnamed. The gateway
+reuses merged utterances until the next change. Batch naming rejects nested timing regressions
+and skips redundant voting calculations. Still pending are real crash and failover drills and
+a consented ten-person Meet comparing the live and saved transcript against scripted turns.
+
+### 2026-12-13 — Anirudh (Codex) — P0 post-meeting transcription
+
+The batch pass preserves separate live voices when a merged line's edges drift, appends isolated
+short replies below the rewrite threshold when the rest of the lane matches, and keeps caption
+IDs and their citations across retries. Caption supplements require genuine transcribed speech
+and deduplicate repeated signals per speaker. Pause boundaries and overlapping words now retain
+their actual time ranges. Coverage checks reuse prepared word counts and the job shares one
+speaker evidence snapshot across planning, attribution and caption completion.
+
+Fixtures exercise provider results, including nine remote voices and the microphone. Still pending:
+a scripted ten-person Meet with overlap, pauses, captions on/off, and comparison of live and saved
+words and names. Existing recordings have not been reprocessed.
+
+### 2026-12-13 — Anirudh (Codex) — Interrupted audio recovery (S5-02, FR-CAP-08)
+
+Cloud recordings now keep an account-scoped recovery checkpoint with the actual codec. The
+extension panel offers replay after a browser restart or an incomplete audio drain. It uses the
+existing session recovery API and gateway acknowledgments. Discard removes only that session’s
+pending local audio. Startup no longer clears the audio store. Older buffers without checkpoints
+cannot be assigned safely. The gateway may close an abandoned session after 30 minutes. Closed
+meetings cannot accept replay. Real Chrome crash, offline Stop and gateway failover drills remain
+pending. The panel hosts the controls because only the extension can read this IndexedDB.
+
+### 2026-12-13 — Anirudh (Codex) — Missing words and ambiguous remote speakers
+
+Synthetic replay exposed two gateway failures: a final with text but no word timings could disappear
+beside a diarized final, and a speaker segment's time range could exclude overlapping words.
+Keep finals with different word-timing availability separate and use the full range of each
+speaker's words. The batch pass also leaves simultaneous, ambiguous talking marks unnamed.
+Inferring a name by elimination assigned speech to a silent participant when the recognizer
+split another participant's voice. Existing saved names are preserved.
+
+Still pending: a consented ten-person Meet with a known script, including overlap and off-screen
+participants. Compare each person's words and names in the live panel and saved transcript with
+captions both enabled and disabled. Synthetic provider responses exercise preservation and naming;
+they cannot measure speech the provider never recognized.
 
 ### 2026-12-10 — Gaurav (Google Antigravity) — Meet adapter review & edge-case fixes
 

@@ -19,6 +19,7 @@ import {
   type AccessTokenReply,
   type AuthReply,
   type ConsentChoice,
+  type CaptureStopReply,
   CONSENT_RESULT_KEY,
   type ConsentResult,
   type MicReply,
@@ -64,8 +65,20 @@ import {
   startApiSession,
 } from '../api-client.ts';
 import { API_URL, GATEWAY_URL, GOOGLE_CLIENT_ID, WEB_URL } from '../build-config.ts';
+import { ACCOUNT_KEY, parseAccount } from '../account-storage.ts';
+import {
+  forgetAudio,
+  hasAudioCheckpoint,
+  offerInterruptedAudio,
+  pruneLocalAudio,
+  rememberAudio,
+} from '../audio-recovery.ts';
 import { deleteSessionData, openMinutesDb } from '../offscreen/idb.ts';
-import { IdbFragmentQueue, uploadableSession } from '../offscreen/video-uploader.ts';
+import {
+  IdbFragmentQueue,
+  uploadableSession,
+  VIDEO_RETENTION_MS,
+} from '../offscreen/video-uploader.ts';
 import { ExtensionAuth } from './auth.ts';
 import {
   meetingFromNotificationId,
@@ -301,6 +314,20 @@ async function followMeetMute(): Promise<boolean> {
 /** Cloud mode only (S2-09): the build names an API. */
 const auth =
   API_URL === '' ? null : new ExtensionAuth({ apiUrl: API_URL, googleClientId: GOOGLE_CLIENT_ID });
+let changingAccount = false;
+let accountRevision = 0;
+
+interface CloudCaptureStart {
+  session: StartedSession;
+  owner: string;
+  accountRevision: number;
+}
+
+let pendingAudioStart: CloudCaptureStart | undefined;
+
+function sameAccountRevision(revision: number): boolean {
+  return !changingAccount && revision === accountRevision;
+}
 
 /**
  * Cloud mode: start the session on the API before capture (the meeting row and stream token come
@@ -310,9 +337,12 @@ async function startCloudSession(
   tabId: number,
   meetingCode: string | null,
   recordVideo: boolean,
-): Promise<StartedSession | undefined | 'signed_out' | 'server_unreachable'> {
+): Promise<CloudCaptureStart | undefined | 'signed_out' | 'server_unreachable'> {
   if (auth === null) return undefined;
   const title = await readMeetTitle(tabId);
+  const revision = accountRevision;
+  const owner = parseAccount(await chrome.storage.local.get(ACCOUNT_KEY))?.email;
+  if (!owner || !sameAccountRevision(revision)) return 'signed_out';
   let token: string | null;
   try {
     token = await auth.accessToken();
@@ -320,7 +350,7 @@ async function startCloudSession(
     logError('access token refresh failed', error);
     return 'server_unreachable';
   }
-  if (token === null) return 'signed_out';
+  if (token === null || !sameAccountRevision(revision)) return 'signed_out';
   try {
     const started = await startApiSession(API_URL, token, {
       // Meet codes look like abc-defg-hij; an unknown one still records.
@@ -337,10 +367,14 @@ async function startCloudSession(
         .catch((error: unknown) => logError('pre-call notes not stored', error));
     }
     return {
-      sessionId: started.sessionId,
-      meetingId: started.meetingId,
-      streamUrl: started.streamUrl,
-      streamToken: started.streamToken,
+      owner,
+      accountRevision: revision,
+      session: {
+        sessionId: started.sessionId,
+        meetingId: started.meetingId,
+        streamUrl: started.streamUrl,
+        streamToken: started.streamToken,
+      },
     };
   } catch (error: unknown) {
     logError('API session start failed', error);
@@ -437,11 +471,12 @@ async function startRecording(tabId: number | undefined, consent?: ConsentChoice
   const videoQuality = videoQualityFrom(
     await chrome.storage.local.get([VIDEO_QUALITY_KEY, ACCOUNT_SETTINGS_KEY]),
   );
-  const session = await startCloudSession(tabId, meetingCode, recordVideo);
-  if (session === 'signed_out' || session === 'server_unreachable') {
-    await applyCaptureEvent({ type: 'failed', error: session });
+  const cloud = await startCloudSession(tabId, meetingCode, recordVideo);
+  if (typeof cloud === 'string') {
+    await applyCaptureEvent({ type: 'failed', error: cloud });
     return;
   }
+  const session = cloud?.session;
 
   try {
     await ensureOffscreenDocument();
@@ -465,6 +500,7 @@ async function startRecording(tabId: number | undefined, consent?: ConsentChoice
   }
 
   let reply: unknown;
+  pendingAudioStart = cloud;
   try {
     reply = await sendToOffscreen({
       target: 'offscreen',
@@ -476,11 +512,24 @@ async function startRecording(tabId: number | undefined, consent?: ConsentChoice
     });
   } catch (error: unknown) {
     logError('offscreen capture.start failed', error);
+  } finally {
+    pendingAudioStart = undefined;
   }
   const result = parseCaptureStartResult(reply);
   if (result === null || !result.ok) {
-    await discardCloudSession(session);
-    await failCapture({ type: 'failed', error: result?.reason ?? 'offscreen_failed' });
+    // A lost reply can mean the recorder crashed after its first durable write.
+    if (session && result === null && (await hasAudioCheckpoint(session.sessionId))) {
+      // The recorder may also be active even though the panel never received a Stop control.
+      await stopOffscreenCapture();
+      await applyCaptureEvent({ type: 'failed', error: 'offscreen_failed' });
+    } else {
+      if (session)
+        await forgetAudio(session.sessionId).catch((error: unknown) =>
+          logError('audio cleanup failed', error),
+        );
+      await discardCloudSession(session);
+      await failCapture({ type: 'failed', error: result?.reason ?? 'offscreen_failed' });
+    }
     return;
   }
   const started = await applyCaptureEvent({
@@ -589,20 +638,38 @@ async function stopRecording(): Promise<void> {
     );
   }
   await applyCaptureEvent({ type: 'stop_requested' });
-  let uploading = false;
+  await stopOffscreenCapture();
+  const next = await applyCaptureEvent({ type: 'stopped' });
+  if (next.status === 'processing') {
+    await watchNotes().catch((error: unknown) => logError('notes watch failed', error));
+  }
+}
+
+async function stopOffscreenCapture(): Promise<void> {
+  let stopReply: CaptureStopReply | null = null;
   try {
     const reply = await sendToOffscreen({ target: 'offscreen', type: 'capture.stop' });
-    uploading = parseCaptureStopReply(reply)?.uploading === true;
+    stopReply = parseCaptureStopReply(reply);
   } catch (error: unknown) {
     // Closing the document below still releases the streams.
     logError('offscreen stop failed', error);
   }
   // Video keeps uploading after the meeting (ADR-0011 §3.3); `capture.upload_idle` closes it later.
-  if (!uploading) await closeOffscreenQuietly();
-  const next = await applyCaptureEvent({ type: 'stopped' });
-  if (next.status === 'processing') {
-    await watchNotes().catch((error: unknown) => logError('notes watch failed', error));
+  if (stopReply?.ok === true) {
+    if (!stopReply.uploading) await closeOffscreenQuietly();
+    return;
   }
+  try {
+    const status = parseCaptureStatusReply(
+      await sendToOffscreen({ target: 'offscreen', type: 'capture.status' }),
+    );
+    // A lost reply can leave an audio or video drain running after capture has already stopped.
+    if (status?.active === false && status.busy) return;
+  } catch (error: unknown) {
+    logError('offscreen status failed', error);
+  }
+  await closeOffscreenQuietly();
+  await offerOrphanedAudio();
 }
 
 /** Starts following the last recording's notes for the "Notes ready" notification. */
@@ -689,6 +756,9 @@ async function stopAndDelete(): Promise<void> {
   } catch (error: unknown) {
     logError('offscreen stop failed', error);
   }
+  await forgetAudio(sessionId).catch((error: unknown) =>
+    logError('audio checkpoint removal failed', error),
+  );
   await closeOffscreenQuietly();
   try {
     const db = await openMinutesDb();
@@ -700,6 +770,8 @@ async function stopAndDelete(): Promise<void> {
   } catch (error: unknown) {
     logError('local delete failed', error);
   }
+  // This close can also interrupt drains from earlier recordings.
+  await offerOrphanedAudio(sessionId);
   const items = await chrome.storage.local.get(LAST_RECORDING_KEY);
   const last = parseLastRecording(items[LAST_RECORDING_KEY]);
   if (auth !== null && last?.sessionId === sessionId && last.meetingId !== undefined) {
@@ -722,6 +794,41 @@ async function closeOffscreenQuietly(): Promise<void> {
     await closeOffscreenDocument();
   } catch (error: unknown) {
     logError('close offscreen failed', error);
+  }
+}
+
+/** A closed document cannot still be writing or draining any of its recordings. */
+async function offerOrphanedAudio(excludeSessionId?: string): Promise<void> {
+  if (auth === null) return;
+  try {
+    if (!(await hasOffscreenDocument())) {
+      await offerInterruptedAudio(
+        excludeSessionId === undefined ? undefined : { excludeSessionId },
+      );
+    }
+  } catch (error: unknown) {
+    logError('audio recovery lookup failed', error);
+  }
+}
+
+/**
+ * Local audio is kept as long as video (D-02's 7 days) and dropped when no checkpoint claims it.
+ * It runs here, not in the offscreen document: only the worker can read the checkpoints, and it
+ * runs at every worker start from the capture queue while no offscreen document exists, so no
+ * recorder can be active or draining and none can start until it finishes.
+ */
+async function pruneOrphanedAudio(): Promise<void> {
+  try {
+    if (await hasOffscreenDocument()) return;
+    const db = await openMinutesDb();
+    try {
+      const removed = await pruneLocalAudio(db, Date.now() - VIDEO_RETENTION_MS);
+      if (removed > 0) console.info('background: stale local audio deleted', removed);
+    } finally {
+      db.close();
+    }
+  } catch (error: unknown) {
+    logError('audio prune failed', error);
   }
 }
 
@@ -756,6 +863,7 @@ async function closeIfUploadsDone(): Promise<void> {
     logError('offscreen status failed', error);
   }
   await closeOffscreenQuietly();
+  await offerOrphanedAudio();
 }
 
 async function pauseRecording(): Promise<void> {
@@ -781,6 +889,8 @@ async function resumeRecording(): Promise<void> {
  * recording (ARCHITECTURE §4.1: the worker keeps no critical state in memory).
  */
 async function reconcileAfterRestart(): Promise<void> {
+  await offerOrphanedAudio();
+  await pruneOrphanedAudio();
   const state = await loadCaptureState();
   if (!CAPTURING.has(state.status)) {
     return;
@@ -1131,6 +1241,52 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return false;
   }
 
+  if (parsed.type === 'capture.audio_started' || parsed.type === 'capture.audio_drained') {
+    if (
+      auth === null ||
+      typeof sender !== 'object' ||
+      sender === null ||
+      !('url' in sender) ||
+      sender.url !== offscreenUrl()
+    )
+      return false;
+    if (parsed.type === 'capture.audio_drained') {
+      if (parsed.complete) {
+        // Start checkpoint removal before a concurrent Stop can sweep interrupted drains.
+        void forgetAudio(parsed.sessionId).catch((error: unknown) =>
+          logError('audio checkpoint removal failed', error),
+        );
+      } else {
+        enqueueCapture(() => offerInterruptedAudio({ sessionId: parsed.sessionId }));
+      }
+      return false;
+    }
+    // The start task awaits this reply, so it cannot wait behind itself in the capture queue.
+    const { sessionId, codec } = parsed;
+    const pending = pendingAudioStart;
+    if (pending?.session.sessionId !== sessionId) {
+      sendResponse(false);
+      return false;
+    }
+    void chrome.storage.local
+      .get(ACCOUNT_KEY)
+      .then(async (items) => {
+        if (
+          pending !== pendingAudioStart ||
+          !sameAccountRevision(pending.accountRevision) ||
+          parseAccount(items)?.email !== pending.owner
+        ) {
+          return false;
+        }
+        await rememberAudio({ owner: pending.owner, sessionId, codec, startedAt: Date.now() });
+        return true;
+      })
+      .then(sendResponse, (error: unknown) => {
+        logError('audio recovery checkpoint failed', error);
+        sendResponse(false);
+      });
+    return true;
+  }
   if (parsed.type === 'auth.token') {
     const reply = (token: string | null): void =>
       sendResponse({ token } satisfies AccessTokenReply);
@@ -1146,21 +1302,27 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   }
   if (parsed.type === 'auth.sign_in' || parsed.type === 'auth.sign_out') {
     const reply = (ok: boolean): void => sendResponse({ ok } satisfies AuthReply);
-    if (auth === null) {
+    if (auth === null || changingAccount) {
       reply(false);
       return false;
     }
+    changingAccount = true;
+    accountRevision += 1;
     const task = parsed.type === 'auth.sign_in' ? auth.signIn() : auth.signOut();
-    task.then(
-      () => {
-        if (parsed.type === 'auth.sign_in') void refreshAccountSettings(true);
-        reply(true);
-      },
-      (error: unknown) => {
-        logError(`${parsed.type} failed`, error);
-        reply(false);
-      },
-    );
+    void task
+      .finally(() => {
+        changingAccount = false;
+      })
+      .then(
+        () => {
+          if (parsed.type === 'auth.sign_in') void refreshAccountSettings(true);
+          reply(true);
+        },
+        (error: unknown) => {
+          logError(`${parsed.type} failed`, error);
+          reply(false);
+        },
+      );
     return true;
   }
 

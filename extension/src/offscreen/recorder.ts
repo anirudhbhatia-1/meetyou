@@ -9,7 +9,7 @@ import {
 import type { Lane, LaneFlags, StreamLink, VideoStatus } from '../messages.ts';
 import { startCapture, type CaptureSession } from './capture.ts';
 import { IdbFrameStore } from './frame-store.ts';
-import { openMinutesDb } from './idb.ts';
+import { deleteSessionAudio, openMinutesDb } from './idb.ts';
 import { LiveSpeakerEvidence } from './live-speaker-evidence.ts';
 import { createLaneEncoder, type LaneEncoder } from './opus-encoder.ts';
 import { OPUS_FORMAT, PCM16_FORMAT, StreamClient } from './stream-client.ts';
@@ -87,10 +87,10 @@ export interface Recorder {
   /** A settled Meet caption line (ADR-0015) becomes `caption.observed`; rate-limited. */
   noteCaption(participantId: string | undefined, text: string, shownAt: number): void;
   /**
-   * Stops capture now. `drained` settles once the buffered audio reached the gateway (or the
-   * deadline passed); the offscreen document stays open until then.
+   * Stops capture now. `drained` settles after upload and local audio cleanup, or when upload
+   * fails. The offscreen document stays open until then.
    */
-  stop(): Promise<{ drained: Promise<void> }>;
+  stop(): Promise<{ drained: Promise<boolean> }>;
 }
 
 /**
@@ -121,6 +121,7 @@ export async function startRecorder(options: {
   session: SessionSource | null;
   workletUrl: string;
   preferredCodec: AudioFormat['codec'];
+  checkpoint?: (codec: AudioFormat['codec']) => Promise<void>;
   events: RecorderEvents;
 }): Promise<Recorder> {
   const { events } = options;
@@ -155,14 +156,27 @@ export async function startRecorder(options: {
       return;
     }
     const target = store;
-    const seq = nextSeq[lane]++;
     writes[lane] = writes[lane].then(async () => {
+      const seq = nextSeq[lane];
+      const frame = { lane, seq, captureMs, payload };
       try {
-        await target.put({ lane, seq, captureMs, payload });
-        client?.frameWritten(lane, seq);
+        await target.put(frame).catch((error: unknown) => {
+          if (
+            !(error instanceof DOMException) ||
+            (error.name !== 'AbortError' && error.name !== 'UnknownError')
+          ) {
+            throw error;
+          }
+          events.onError('audio buffer write retry', error);
+          return target.put(frame);
+        });
       } catch (error: unknown) {
         events.onError('audio buffer write failed', error);
+        return;
       }
+      // A missing sequence would block every later frame at the gateway, even during replay.
+      nextSeq[lane] = seq + 1;
+      client?.frameWritten(lane, seq);
     });
   };
 
@@ -232,6 +246,17 @@ export async function startRecorder(options: {
     if (session !== null) {
       sessionId = session.sessionId;
       streamUrl = session.streamUrl;
+      // Frames stay in the early queue until recovery knows which codec to replay.
+      try {
+        await options.checkpoint?.(format.codec);
+      } catch (error) {
+        // Do not start a cloud buffer that cannot be associated with its owner after a crash.
+        paused = true;
+        closeEncoders();
+        db.close();
+        await capture.stop();
+        throw error;
+      }
       store = new IdbFrameStore(db, sessionId);
     }
   }
@@ -475,12 +500,16 @@ export async function startRecorder(options: {
       const streaming = client;
       if (streaming === null) {
         db.close();
-        return { drained: Promise.resolve() };
+        return { drained: Promise.resolve(true) };
       }
       const drained = streaming
         .stop(at, DRAIN_TIMEOUT_MS)
-        .then(({ unacked }) => {
+        .then(async ({ unacked, endSent }) => {
           if (unacked > 0) console.warn('offscreen: frames left unacknowledged', unacked);
+          if (!endSent || unacked > 0) return false;
+          // Per-ack pruning can fail. Clear the remaining rows before dropping the checkpoint.
+          await deleteSessionAudio(db, sessionId);
+          return true;
         })
         .finally(() => db.close());
       return { drained };

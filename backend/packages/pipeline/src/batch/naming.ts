@@ -1,5 +1,6 @@
 import { newUlid, Word, type Segment } from '@meetyou/contracts';
 import type { WorkspaceTx } from '@meetyou/db';
+import { timedWordsCoverText } from '@meetyou/providers';
 import { z } from 'zod';
 
 import { attributeLines, lineEvidence, speakerTurns, splitAtSpeakerChanges } from './align.ts';
@@ -59,7 +60,8 @@ export async function loadSpeakerEvidence(tx: WorkspaceTx, meetingId: string) {
       .execute()
   ).map((s) => ({ externalId: s.externalId, atMs: Number(s.atMs) }));
   // Meet captions name who spoke too (ADR-0015), including people with no tile on screen.
-  rawSignals.push(...captionMarks(await loadCaptions(tx, meetingId)));
+  const captions = await loadCaptions(tx, meetingId);
+  rawSignals.push(...captionMarks(captions));
   const rowOf = participantRowsByExternalId(participants);
   // A signal from someone without a row is still evidence that another person spoke; its key
   // cannot be a row ID, so a line it wins stays unnamed.
@@ -68,7 +70,7 @@ export async function loadSpeakerEvidence(tx: WorkspaceTx, meetingId: string) {
     atMs: s.atMs,
   }));
 
-  return { participants, signals };
+  return { participants, turns: speakerTurns(signals), rowOf, captions };
 }
 
 /**
@@ -81,8 +83,9 @@ export async function applySpeakerNames(
   meetingId: string,
   carried: ReadonlyMap<string, string> = new Map(),
   freshBatchVoices: ReadonlyMap<string, string> = new Map(),
+  evidence?: Awaited<ReturnType<typeof loadSpeakerEvidence>>,
 ): Promise<number> {
-  const { participants, signals } = await loadSpeakerEvidence(tx, meetingId);
+  const { participants, turns } = evidence ?? (await loadSpeakerEvidence(tx, meetingId));
   const lines = (
     await tx
       .selectFrom('transcriptSegments as s')
@@ -105,6 +108,7 @@ export async function applySpeakerNames(
       ])
       .where('s.meetingId', '=', meetingId)
       .where('s.lane', '=', 'them')
+      .where('s.source', '!=', 'caption')
       .execute()
   ).map((s) => ({
     ...s,
@@ -115,7 +119,6 @@ export async function applySpeakerNames(
   let named = 0;
   if (lines.length === 0) return named;
   // A line in which Meet's mark moved from one person to another is cut where it moved.
-  const turns = speakerTurns(signals);
   const splitPerson = new Map<string, string>();
   const isRow = new Set(participants.filter((p) => !p.isSelf).map((p) => p.id));
   for (const line of [...lines]) {
@@ -141,7 +144,7 @@ export async function applySpeakerNames(
         ...(previous !== undefined && isRow.has(previous) ? { carried: previous } : {}),
       };
     }),
-    signals,
+    turns,
     // Batch labels hold one voice for the whole file; live labels restart per provider stream.
     (voice) => voice.startsWith('batch_'),
   );
@@ -149,7 +152,11 @@ export async function applySpeakerNames(
   // Only lines whose cluster has no name yet change.
   const open = lines.filter((l) => l.participantId === null);
   const byCluster = new Map<string | null, typeof open>();
-  for (const l of open) byCluster.set(l.clusterId, [...(byCluster.get(l.clusterId) ?? []), l]);
+  for (const line of open) {
+    const members = byCluster.get(line.clusterId);
+    if (members === undefined) byCluster.set(line.clusterId, [line]);
+    else members.push(line);
+  }
   for (const [clusterId, members] of byCluster) {
     const persons = members.map((l) => people.get(l.id));
     const first = persons[0];
@@ -239,8 +246,8 @@ type StoredLine = {
 
 /**
  * The parts of a line cut at its word times where Meet's mark changed person (fix for "the speaker
- * changes halfway"). Only when its display and original text have one token per word, so the text
- * is cut exactly where the words are; otherwise the line stays whole.
+ * changes halfway"). Each timed word must match its original token, with a corresponding display
+ * token, so the cut can preserve the text and keep each word with its speaker.
  */
 function splitLine(
   line: StoredLine,
@@ -261,8 +268,16 @@ function splitLine(
   const text = tokens(line.text);
   const rawText = tokens(line.rawText);
   if (text.length !== words.length || rawText.length !== words.length) return undefined;
-  if (words.some((word) => word.startMs < line.startMs || word.endMs > line.endMs))
+  if (
+    words.some(
+      (word, i) =>
+        word.startMs < line.startMs ||
+        word.endMs > line.endMs ||
+        !timedWordsCoverText(rawText[i] ?? '', [word]),
+    )
+  ) {
     return undefined;
+  }
   const parts = splitAtSpeakerChanges(words, turns);
   if (parts === undefined) return undefined;
   return parts.map((part) => ({

@@ -324,6 +324,7 @@ export function createGateway(options: GatewayOptions): Gateway {
       resume: { codec: record.codec, needsBatch: record.needsBatch },
       epoch,
       owns: (): Promise<boolean> => stillHolds(session),
+      createdAt: record.createdAt,
       onState: (patch) => {
         registry.update(sessionId, patch, epoch).catch((error: unknown) => {
           log('registry.update_failed', { sessionId, code: errorCode(error) });

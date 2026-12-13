@@ -66,8 +66,11 @@ describe('StreamTimeline', () => {
     for (const ms of [0, 100, 200]) t.sent(ms, 100);
     for (const ms of [5000, 5100]) t.sent(ms, 100); // resumed after a pause
     expect(t.toSessionMs(150)).toBe(150);
+    expect(t.toSessionMs(300, 'end')).toBe(300);
     expect(t.toSessionMs(300)).toBe(5000);
     expect(t.toSessionMs(450)).toBe(5150);
+    expect(t.toSessionRange(150, 450)).toEqual({ startMs: 150, endMs: 5150 });
+    expect(t.toSessionRange(300, 300)).toEqual({ startMs: 5000, endMs: 5000 });
   });
 });
 
@@ -595,12 +598,18 @@ describe('splitBySpeaker', () => {
   });
 
   it('keeps the provider text when there is one speaker or no labels', () => {
-    const one = splitBySpeaker({
+    const partial = {
       final: true,
       text: 'Haan, theek hai.',
       startMs: 0,
       endMs: 400,
       words: [w('Haan,', 0, 2), w('theek', 200, 2)],
+    };
+    expect(splitBySpeaker(partial)).toMatchObject([{ text: partial.text, speaker: undefined }]);
+    const one = splitBySpeaker({
+      ...partial,
+      endMs: 600,
+      words: [...partial.words, w('hai.', 400, 2)],
     });
     expect(one).toHaveLength(1);
     expect(one[0]?.text).toBe('Haan, theek hai.');

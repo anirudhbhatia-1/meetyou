@@ -65,13 +65,15 @@ export class TimeMap {
     return last === undefined ? 0 : last.fileMs + last.durationMs;
   }
 
-  toSession(fileMs: number): number {
+  // At a pause, an exclusive end belongs to the preceding frame and a start to the next.
+  toSession(fileMs: number, edge: 'start' | 'end' = 'start'): number {
     let lo = 0;
     let hi = this.#spans.length - 1;
     if (hi < 0) return fileMs;
     while (lo < hi) {
       const mid = (lo + hi + 1) >> 1;
-      if ((this.#spans[mid]?.fileMs ?? 0) <= fileMs) lo = mid;
+      const boundary = this.#spans[mid]?.fileMs ?? 0;
+      if (boundary < fileMs || (edge === 'start' && boundary === fileMs)) lo = mid;
       else hi = mid - 1;
     }
     const span = this.#spans[lo];

@@ -94,4 +94,22 @@ describe('UtteranceBuffer (scale plan step 1)', () => {
     });
     expect(buffer.peek()).toMatchObject({ text: 'doosri baat', startMs: 2_000 });
   });
+
+  it('reuses the merged utterance until an append, a gap, or a flush', () => {
+    const buffer = new UtteranceBuffer();
+    buffer.add(final('first', 0, 800, false));
+    const first = buffer.peek();
+    expect(buffer.peek()).toBe(first);
+
+    buffer.add(final('part', 900, 1_600, false));
+    const joined = buffer.peek();
+    expect(joined).toMatchObject({ text: 'first part', endMs: 1_600 });
+    expect(buffer.peek()).toBe(joined);
+
+    expect(buffer.add(final('next line', 1_600 + UTTERANCE_GAP_MS, 3_100, false))).toBe(joined);
+    const next = buffer.peek();
+    expect(next).toMatchObject({ text: 'next line', startMs: 2_600 });
+    expect(buffer.flush()).toBe(next);
+    expect(buffer.peek()).toBeNull();
+  });
 });

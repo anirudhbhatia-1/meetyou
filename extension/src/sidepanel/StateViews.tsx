@@ -18,7 +18,7 @@ import {
 } from '../settings.ts';
 import { AccountLine, SignInCard, useAccount } from './Account.tsx';
 import { send, sendStart, useLocalSetting } from './hooks.ts';
-import { ERROR_TEXT, formatClock, uploadPercent } from './panel-model.ts';
+import { captureErrorText, ERROR_TEXT, formatClock, uploadPercent } from './panel-model.ts';
 import { RecordingVideo } from './RecordingVideo.tsx';
 
 /**
@@ -369,16 +369,10 @@ export function ErrorView({ state }: { state: CaptureState }) {
       </section>
     );
   }
-  const text =
-    state.stoppedAfterMs !== null
-      ? `Something went wrong and recording stopped at ${formatClock(state.stoppedAfterMs)}. Your audio so far is safe.`
-      : state.error === null
-        ? ERROR_TEXT.offscreen_failed
-        : ERROR_TEXT[state.error];
   return (
     <section className="state-view state-center" role="alert">
       <h3 className="state-title">Recording stopped</h3>
-      <p className="state-text">{text}</p>
+      <p className="state-text">{captureErrorText(state)}</p>
       {/* Chrome refuses a start from the panel here; the toolbar click restarts on its own. */}
       {state.error !== 'capture_not_allowed' && (
         <Button variant="primary" size="lg" onClick={() => sendStart()}>

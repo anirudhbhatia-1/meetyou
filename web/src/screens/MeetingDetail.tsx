@@ -3,10 +3,11 @@ import {
   notesFileName,
   notesText,
   type Meeting,
+  type Segment,
   type SummaryItem,
 } from '@meetyou/contracts';
 import { Banner, Button, Icon, SkeletonRows, useToast } from '@meetyou/ui';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { useAnalytics } from '../lib/analytics.ts';
 import { useApi } from '../lib/api-context.ts';
@@ -38,6 +39,18 @@ const TAB_LABEL: Record<DetailTab, string> = {
 /** DESIGN §12 */
 const LANGUAGE_LABEL = { english: 'English', hindi: 'Hindi', hinglish: 'Hinglish' } as const;
 
+/** Number remote clusters in transcript order, including named ones so a rename keeps other labels stable. */
+export function labelTranscriptVoices(segments: readonly Segment[]): Segment[] {
+  const numbers = new Map<string, number>();
+  return segments.map((segment) => {
+    const id = segment.speakerClusterId;
+    if (segment.lane !== 'them' || id === undefined) return segment;
+    const number = numbers.get(id) ?? numbers.size + 1;
+    numbers.set(id, number);
+    return segment.speakerName ? segment : { ...segment, speakerName: `Speaker ${number}` };
+  });
+}
+
 export function MeetingDetail({
   meetingId,
   tab,
@@ -53,6 +66,10 @@ export function MeetingDetail({
   const meeting = useAsync(() => api.getMeeting(meetingId), [meetingId]);
   const summary = useAsync(() => api.getSummary(meetingId), [meetingId]);
   const segments = useAsync(() => api.getSegments(meetingId), [meetingId]);
+  const displayedSegments = useMemo(
+    () => labelTranscriptVoices(segments.data ?? []),
+    [segments.data],
+  );
   const people = useAsync(() => api.getParticipants(meetingId), [meetingId]);
   /** Folder names for the meta line and the suggestion (DESIGN §11.1–11.2). */
   const folders = useAsync(() => api.listFolders(), [meetingId]);
@@ -303,7 +320,7 @@ export function MeetingDetail({
           <ShareSheet
             meeting={m}
             summary={summary.data}
-            segments={segments.data ?? []}
+            segments={displayedSegments}
             people={people.data ?? []}
             onClose={() => setSheet(null)}
           />
@@ -428,7 +445,7 @@ export function MeetingDetail({
                       }
                 }
                 summary={summary.data ?? null}
-                segments={segments.data ?? []}
+                segments={displayedSegments}
                 loading={summary.loading}
                 loadError={summary.error && summary.data === undefined}
                 onReload={summary.reload}
@@ -452,7 +469,7 @@ export function MeetingDetail({
             {tab === 'transcript' && (
               <TranscriptTab
                 meeting={m}
-                segments={segments.data ?? []}
+                segments={displayedSegments}
                 people={people.data ?? []}
                 loading={segments.loading}
                 loadError={segments.error}
@@ -509,7 +526,7 @@ export function MeetingDetail({
                         ? null
                         : (citations?.get(selected.id) ?? null)
                   }
-                  segments={segments.data ?? []}
+                  segments={displayedSegments}
                   loading={segments.loading}
                   loadError={segments.error}
                   onReload={segments.reload}

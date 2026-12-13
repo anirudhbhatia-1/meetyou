@@ -32,13 +32,21 @@ export class StreamTimeline {
     return (this.#recent.find((r) => r.audioEndMs >= audioMs) ?? this.#recent.at(-1))?.wallMs;
   }
 
-  toSessionMs(audioMs: number): number {
+  // At a discontinuity, an exclusive end belongs to the preceding frame.
+  toSessionMs(audioMs: number, edge: 'start' | 'end' = 'start'): number {
     let point = this.#points[0];
     if (point === undefined) return Math.max(0, Math.round(audioMs));
     for (const p of this.#points) {
-      if (p.audioMs > audioMs) break;
+      if (p.audioMs > audioMs || (edge === 'end' && p.audioMs === audioMs)) break;
       point = p;
     }
     return Math.max(0, Math.round(point.captureMs + (audioMs - point.audioMs)));
+  }
+
+  toSessionRange(audioStartMs: number, audioEndMs: number): { startMs: number; endMs: number } {
+    const startMs = this.toSessionMs(audioStartMs);
+    const endMs =
+      audioEndMs > audioStartMs ? Math.max(startMs, this.toSessionMs(audioEndMs, 'end')) : startMs;
+    return { startMs, endMs };
   }
 }

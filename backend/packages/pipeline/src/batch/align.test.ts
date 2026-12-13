@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import {
-  attributeLines,
+  attributeLines as attributeByTurn,
   carryNames,
   coversSpeech,
   mapSegmentIds,
@@ -12,7 +12,15 @@ import {
   splitAtSpeakerChanges,
   textSimilarity,
   transcriptChange,
+  type SpeakerLine,
+  type SpeakerSignal,
 } from './align.ts';
+
+const attributeLines = (
+  lines: readonly SpeakerLine[],
+  signals: readonly SpeakerSignal[],
+  trustVoice?: (voice: string) => boolean,
+) => attributeByTurn(lines, speakerTurns(signals), trustVoice);
 
 it('rejects a severely shortened turn even when surrounding speech keeps the lane total high', () => {
   const early = {
@@ -97,6 +105,40 @@ describe('speakerTurns', () => {
       [500, 5_000],
       [500, 5_000],
     ]);
+  });
+
+  it('preserves the original turns across unsorted ties, duplicates and heartbeat gaps', () => {
+    const base = Array.from({ length: 600 }, (_, i) => ({
+      externalId: `guest-${Math.floor(i / 11) % 9}`,
+      atMs: (i * 119) % 61_000,
+    }));
+    const signals = [
+      { externalId: 'a', atMs: 105_000 },
+      { externalId: 'b', atMs: 100_000 },
+      { externalId: 'a', atMs: 100_000 },
+      { externalId: 'a', atMs: 100_000 },
+      { externalId: 'c', atMs: 103_000 },
+      { externalId: 'a', atMs: 104_000 },
+      { externalId: 'b', atMs: 104_001 },
+      ...base,
+      ...base.filter((_, i) => i % 13 === 0),
+      ...base.filter((_, i) => i % 7 === 0).map((mark) => ({ ...mark, externalId: 'overlap' })),
+    ];
+    const sorted = [...signals].sort((a, b) => a.atMs - b.atMs);
+    const expected = sorted.map(({ externalId, atMs }) => {
+      const again = sorted.find((mark) => mark.externalId === externalId && mark.atMs > atMs);
+      const other = sorted.find((mark) => mark.externalId !== externalId && mark.atMs > atMs);
+      return {
+        externalId,
+        startMs: atMs - 500,
+        endMs:
+          again !== undefined && again.atMs - atMs <= 4_000
+            ? again.atMs - 500
+            : Math.min((other?.atMs ?? Infinity) - 500, atMs + 4_000),
+      };
+    });
+    expect(speakerTurns(signals)).toEqual(expected);
+    expect(speakerTurns([])).toEqual([]);
   });
 });
 
@@ -325,6 +367,14 @@ describe('splitAtSpeakerChanges', () => {
       turn('rohan', 3_200, 5_000),
     ]);
     expect(parts?.map((p) => p.person)).toEqual(['gaurav', 'lakshya', 'rohan']);
+  });
+
+  it('leaves the line whole when a nested word would shorten the stored first part', () => {
+    const timedWords = words(0, 10);
+    timedWords[3] = { startMs: 1_200, endMs: 1_995 };
+    expect(
+      splitAtSpeakerChanges(timedWords, [turn('gaurav', 0, 2_000), turn('lakshya', 2_000, 4_000)]),
+    ).toBeUndefined();
   });
 
   it('leaves the line whole for overlap, an unmarked gap at the switch, or a tiny part', () => {
@@ -587,19 +637,45 @@ describe('planRemoteReplacement (scale plan step 3)', () => {
     expect(plan?.reasons).toEqual({ coverage: 1, voices: 0, names: 1 });
   });
 
-  it('keeps the lines of two live voices that one batch line would merge', () => {
+  it.each([0, 50, 400])(
+    'keeps two live voices merged by a batch line with %i ms of edge drift',
+    (drift) => {
+      const plan = planRemoteReplacement(
+        [
+          live('a', 0, 2_000, { providerLabel: 'spk_1_s1' }),
+          live('b', 2_000, 4_000, { providerLabel: 'spk_2_s1' }),
+          live('c', 5_000, 7_000),
+        ],
+        [batch('x', drift, 4_000 - drift), batch('z', 5_000, 7_000)],
+        [],
+        none,
+      );
+      expect(plan?.keep).toEqual(new Set(['a', 'b']));
+      expect(plan?.fresh.map((line) => line.id)).toEqual(['z']);
+      expect(plan?.reasons).toEqual({ coverage: 0, voices: 2, names: 0 });
+    },
+  );
+
+  it('drops a merged batch line even when each live turn is shorter than the drift tolerance', () => {
     const plan = planRemoteReplacement(
-      [
-        live('a', 0, 2_000, { providerLabel: 'spk_1_s1' }),
-        live('b', 2_000, 4_000, { providerLabel: 'spk_2_s1' }),
-        live('c', 5_000, 7_000),
-      ],
-      [batch('x', 0, 4_000), batch('z', 5_000, 7_000)],
+      [live('a', 0, 180), live('b', 180, 360, { providerLabel: 'spk_2_s1' })],
+      [batch('merged', 0, 360)],
       [],
       none,
     );
     expect(plan?.keep).toEqual(new Set(['a', 'b']));
-    expect(plan?.fresh.map((line) => line.id)).toEqual(['z']);
+    expect(plan?.fresh).toEqual([]);
+  });
+
+  it('allows a live turn to split and adjacent voices to briefly overlap after replacement', () => {
+    const plan = planRemoteReplacement(
+      [live('a', 0, 2_000), live('b', 2_000, 4_000, { providerLabel: 'spk_2_s1' })],
+      [batch('x', 50, 1_000), batch('y', 1_000, 2_150), batch('z', 1_850, 3_950)],
+      [],
+      none,
+    );
+    expect(plan?.keep.size).toBe(0);
+    expect(plan?.fresh.map((line) => line.id)).toEqual(['x', 'y', 'z']);
   });
 
   it('replaces a named line the marks explain, and vetoes a result missing most words', () => {
@@ -658,9 +734,9 @@ describe('names from the 2026-12-10 five-person staging call', () => {
     expect(names.size).toBe(0);
   });
 
-  it('names a voice by elimination when two people are always marked together', () => {
+  it('preserves directly supported names when two people are marked together elsewhere', () => {
     // Asha had her own clearly marked voice. Later Asha and Garvit were lit together on every
-    // line of a second voice: that voice is Garvit's.
+    // line of a second voice, so the marks cannot tell whose voice that was.
     const lines = [
       line('a1', 'batch_1', 115_475, 117_075),
       line('a2', 'batch_1', 117_235, 119_475),
@@ -679,9 +755,6 @@ describe('names from the 2026-12-10 five-person staging call', () => {
     expect(Object.fromEntries(names)).toEqual({
       a1: 'asha',
       a2: 'asha',
-      g1: 'garvit',
-      g2: 'garvit',
-      g3: 'garvit',
     });
   });
 
@@ -699,7 +772,26 @@ describe('names from the 2026-12-10 five-person staging call', () => {
     expect(names.size).toBe(0);
   });
 
-  it('does not eliminate on live voices or on a single tied line', () => {
+  it('leaves tied lines unnamed when the recognizer splits one speaker into two voices', () => {
+    // Asha speaks throughout. Rohan's noisy mic lights his tile during the second cluster.
+    const names = attributeLines(
+      [
+        line('clear-1', 'batch_1', 0, 2_000),
+        line('clear-2', 'batch_1', 2_200, 4_400),
+        line('split-1', 'batch_2', 20_000, 22_000),
+        line('split-2', 'batch_2', 22_100, 24_000),
+      ],
+      [
+        ...every('asha', 0, 5_000),
+        ...every('asha', 19_000, 25_000),
+        ...every('rohan', 19_000, 25_000),
+      ],
+      batch,
+    );
+    expect(Object.fromEntries(names)).toEqual({ 'clear-1': 'asha', 'clear-2': 'asha' });
+  });
+
+  it('leaves mixed live voices and a single mixed batch line unnamed', () => {
     const own = [line('a1', 'batch_1', 0, 2_000), line('a2', 'batch_1', 2_200, 4_400)];
     const marks = [
       ...every('asha', 0, 5_000),

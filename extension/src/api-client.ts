@@ -92,10 +92,14 @@ export async function recoverStreamToken(
   accessToken: string,
   sessionId: string,
 ): Promise<string> {
+  return (await recoverSession(apiUrl, accessToken, sessionId)).streamToken;
+}
+
+export async function recoverSession(apiUrl: string, accessToken: string, sessionId: string) {
   const path = `/v1/sessions/${encodeURIComponent(sessionId)}/recover`;
   const reply = RecoverSessionResponse.parse(await postJson(apiUrl, path, accessToken, {}));
   if (reply.state !== 'resumable') throw new ApiError(path, 410);
-  return reply.streamToken;
+  return reply;
 }
 
 /** `POST /v1/sessions/{id}/video/fragments:sign` (ADR-0011 §3.3). */
@@ -133,7 +137,7 @@ export async function signApiVideoFragments(
  */
 export function apiSessionSource(
   apiUrl: string,
-  session: StartedSession,
+  session: Pick<StartedSession, 'sessionId' | 'streamUrl' | 'streamToken'>,
   accessToken: () => Promise<string>,
 ): SessionSource {
   let first: string | null = session.streamToken;

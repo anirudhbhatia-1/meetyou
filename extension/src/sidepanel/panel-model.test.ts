@@ -6,6 +6,7 @@ import {
   type CaptureStatus,
 } from '../background/capture-state.ts';
 import {
+  captureErrorText,
   connectionFor,
   formatClock,
   headerFor,
@@ -21,6 +22,14 @@ function state(status: CaptureStatus, extra: Partial<CaptureState> = {}): Captur
 }
 
 describe('side panel model (DESIGN §8.5–§8.7, §9)', () => {
+  it('describes interrupted capture without promising the audio was saved', () => {
+    expect(captureErrorText(state('error', { error: 'capture_lost' }))).toBe(
+      'Something went wrong and recording stopped.',
+    );
+    expect(
+      captureErrorText(state('error', { error: 'capture_lost', stoppedAfterMs: 65_400 })),
+    ).toBe('Something went wrong and recording stopped at 1:05.');
+  });
   it('maps every status to a view and a labelled header', () => {
     expect(viewFor(state('idle'))).toBe('ready');
     expect(viewFor(state('starting'))).toBe('live');

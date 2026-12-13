@@ -398,7 +398,16 @@ describe('applySpeakerNames', () => {
     expect(after.question.segmentIds).toEqual(partIds);
   });
 
-  it('does not split when the display text and the timed words disagree on word count', async () => {
+  it.each([
+    {
+      reason: 'the display text merges two timed words',
+      change: { text: 'w1 w2 w3 w4 w5 w6 w7 w8 w9w10' },
+    },
+    {
+      reason: 'the original text disagrees with the timed words despite matching counts',
+      change: { rawText: 'w1 w2 w3 w4 w5 different w7 w8 w9 w10' },
+    },
+  ])('does not split when $reason', async ({ change }) => {
     const words = 'w1 w2 w3 w4 w5 w6 w7 w8 w9 w10'.split(' ').map((text, i) => ({
       text,
       startMs: 10_000 + i * 400,
@@ -414,11 +423,10 @@ describe('applySpeakerNames', () => {
         { externalId: 'meet-lakshya', atMs: 13_500 },
       ],
     );
-    // A display policy merged two words: nobody knows which display word the cut falls after.
     await env.db.inWorkspace(workspaceId, (tx) =>
       tx
         .updateTable('transcriptSegments')
-        .set({ text: 'w1 w2 w3 w4 w5 w6 w7 w8 w9w10' })
+        .set(change)
         .where('id', '=', ids.get('both') ?? '')
         .execute(),
     );

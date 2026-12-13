@@ -2,7 +2,7 @@ import { newUlid } from '@meetyou/contracts';
 import type { WorkspaceTx } from '@meetyou/db';
 import { transliterate } from '@meetyou/hinglish';
 
-import type { SpeakerSignal } from './align.ts';
+import { hasSpeech, type SpeakerSignal } from './align.ts';
 
 /**
  * Meet live captions as a signal (ADR-0015). A caption line names the person Meet heard, for
@@ -21,6 +21,7 @@ export const CAPTION_MS_PER_WORD = 350;
 export const CAPTION_MAX_MS = 8_000;
 /** Speaker marks are repeated this often across a caption's span, like the adapter's heartbeat. */
 const CAPTION_MARK_EVERY_MS = 1_000;
+const CAPTION_CLUSTER_PREFIX = 'caption~';
 
 const tokens = (text: string): string[] =>
   transliterate(text)
@@ -31,10 +32,13 @@ const tokens = (text: string): string[] =>
     .filter((t) => t !== '');
 
 export function captionSpan(line: CaptionLine): { startMs: number; endMs: number } {
-  const words = Math.max(1, tokens(line.text).length);
+  return spanForWords(line.atMs, tokens(line.text).length);
+}
+
+function spanForWords(startMs: number, words: number): { startMs: number; endMs: number } {
   return {
-    startMs: line.atMs,
-    endMs: line.atMs + Math.min(CAPTION_MAX_MS, words * CAPTION_MS_PER_WORD),
+    startMs,
+    endMs: startMs + Math.min(CAPTION_MAX_MS, Math.max(1, words) * CAPTION_MS_PER_WORD),
   };
 }
 
@@ -71,15 +75,20 @@ export function missingCaptionLines(
   lines: readonly CaptionLine[],
   stored: readonly { startMs: number; endMs: number; text: string }[],
 ): (CaptionLine & { startMs: number; endMs: number })[] {
+  const remote = stored.map((segment) => ({
+    startMs: segment.startMs,
+    endMs: segment.endMs,
+    words: tokens(segment.text),
+  }));
   const out: (CaptionLine & { startMs: number; endMs: number })[] = [];
   for (const line of lines) {
     const words = tokens(line.text);
     if (words.length < MIN_CAPTION_WORDS) continue;
-    const span = captionSpan(line);
+    const span = spanForWords(line.atMs, words.length);
     const nearby = new Map<string, number>();
-    for (const s of stored) {
+    for (const s of remote) {
       if (s.endMs < span.startMs - NEARBY_MS || s.startMs > span.endMs + NEARBY_MS) continue;
-      for (const t of tokens(s.text)) nearby.set(t, (nearby.get(t) ?? 0) + 1);
+      for (const t of s.words) nearby.set(t, (nearby.get(t) ?? 0) + 1);
     }
     let present = 0;
     for (const t of words) {
@@ -107,36 +116,71 @@ export async function loadCaptions(tx: WorkspaceTx, meetingId: string): Promise<
 
 /**
  * Adds missing caption lines to the remote lane as `source: 'caption'` segments (ADR-0015 §3.3),
- * named after the caption's speaker when Meet named a known participant. Lines added before
- * count as stored text, so running again adds nothing. Returns how many were added.
+ * named after the caption's speaker when Meet named a known participant. The caller holds the
+ * meeting lock so checking previous supplements and inserting new ones happen together.
  */
 export async function addMissingCaptionLines(
   tx: WorkspaceTx,
   meetingId: string,
   rowOf: ReadonlyMap<string, string>,
+  lines: readonly CaptionLine[],
 ): Promise<number> {
-  const captions = await loadCaptions(tx, meetingId);
-  if (captions.length === 0) return 0;
-  const stored = (
-    await tx
-      .selectFrom('transcriptSegments')
-      .select(['startMs', 'endMs', 'text', 'workspaceId'])
-      .where('meetingId', '=', meetingId)
-      .where('lane', '=', 'them')
-      .execute()
-  ).map((s) => ({ ...s, startMs: Number(s.startMs), endMs: Number(s.endMs) }));
-  const workspace = await tx
-    .selectFrom('meetings')
-    .select('workspaceId')
-    .where('id', '=', meetingId)
-    .executeTakeFirst();
-  if (workspace === undefined) return 0;
-  const workspaceId = workspace.workspaceId;
+  if (lines.length === 0) return 0;
+  const stored = await tx
+    .selectFrom('transcriptSegments as s')
+    .leftJoin('speakerClusters as c', 'c.id', 's.speakerClusterId')
+    .select([
+      's.startMs',
+      's.endMs',
+      's.text',
+      's.rawText',
+      's.lane',
+      's.source',
+      's.flags',
+      's.workspaceId',
+      'c.providerLabel',
+    ])
+    .where('s.meetingId', '=', meetingId)
+    .execute();
+  const audio = stored.filter((s) => s.source !== 'caption' && !s.flags.includes('echo'));
+  // ADR-0015 allows caption supplements only when actual transcription survived in either lane.
+  const speech = audio.find((s) => hasSpeech(s.text));
+  if (speech === undefined) return 0;
+  const workspaceId = speech.workspaceId;
+  const remote = audio
+    .filter((s) => s.lane === 'them')
+    .map((s) => ({ startMs: Number(s.startMs), endMs: Number(s.endMs), text: s.text }));
+  const previous = new Map<string, number>();
+  for (const row of stored) {
+    if (row.source !== 'caption') continue;
+    const person = row.providerLabel?.startsWith(CAPTION_CLUSTER_PREFIX)
+      ? row.providerLabel.slice(CAPTION_CLUSTER_PREFIX.length)
+      : null;
+    const key = JSON.stringify([Number(row.startMs), row.rawText, person]);
+    previous.set(key, (previous.get(key) ?? 0) + 1);
+  }
+  const seen = new Set<string>();
+  const clusterIds = new Map<string, string>();
   let added = 0;
-  for (const line of missingCaptionLines(captions, stored)) {
-    const person = line.externalId === null ? undefined : rowOf.get(line.externalId);
-    let clusterId: string | null = null;
-    if (person !== undefined) {
+  for (const line of missingCaptionLines(lines, remote)) {
+    const person = line.externalId === null ? null : (rowOf.get(line.externalId) ?? null);
+    const signal = JSON.stringify([
+      line.startMs,
+      line.text,
+      person,
+      person === null ? line.externalId : null,
+    ]);
+    if (seen.has(signal)) continue;
+    seen.add(signal);
+    // Unmatched Meet IDs have no cluster, so match their stored rows by count.
+    const key = JSON.stringify([line.startMs, line.text, person]);
+    const count = previous.get(key) ?? 0;
+    if (count > 0) {
+      previous.set(key, count - 1);
+      continue;
+    }
+    let clusterId = person === null ? null : (clusterIds.get(person) ?? null);
+    if (person !== null && clusterId === null) {
       const cluster = await tx
         .insertInto('speakerClusters')
         .values({
@@ -144,7 +188,7 @@ export async function addMissingCaptionLines(
           workspaceId,
           meetingId,
           lane: 'them',
-          providerLabel: `caption~${person}`,
+          providerLabel: `${CAPTION_CLUSTER_PREFIX}${person}`,
           participantId: person,
         })
         .onConflict((oc) =>
@@ -153,6 +197,7 @@ export async function addMissingCaptionLines(
         .returning('id')
         .executeTakeFirstOrThrow();
       clusterId = cluster.id;
+      clusterIds.set(person, clusterId);
     }
     await tx
       .insertInto('transcriptSegments')

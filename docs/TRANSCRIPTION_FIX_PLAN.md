@@ -4,13 +4,11 @@
 
 Two product decisions depend on different evidence. The application already sends the selected language to Deepgram. Measure English-only Auto and Hinglish recognition before changing that policy. Remote naming still has reproducible false positives. Fix those first by requiring evidence for the person assigned to each remote line. The acceptance criterion for the scripted attribution test is **zero incorrect personal names**, with generic labels counted separately to expose the cost in naming coverage.
 
-## Progress (5 December 2026)
+## Progress (6 December 2026)
 
-Implemented locally on `anirudh`, not yet deployed: B1–B5 and verification steps A1–A2, with
-regression tests (`pnpm check` passed, 892 tests). B4 now replaces a named remote lane when Meet's marks explain its names and protects only names they cannot explain. Pending approval: A3 metered fixture trial and the
-A4 Auto decision, the B6 three-person staging Meet, and any provenance or language-snapshot schema
-change. The B5 two-transaction race test needs a real Postgres (PGlite runs one session). Details are
-in the [HANDOFF session log](../HANDOFF.md).
+Commit `e1b0399` implements B1–B5 and the A1–A2 regression tests. The December 6 local check passed all 892 tests with Redis, and the staging extension built successfully. A separate real PostgreSQL test verified both orders of a concurrent API rename and batch replacement.
+
+**Staging is running the previous gateway and worker, `8c1c8d3`.** The new revisions became healthy, but the synthetic smoke job failed and the rollout reverted. The internal failing smoke step remains unknown. Obtain approval before rerunning a metered smoke test. The A3 paid fixture trial, A4 Auto decision, B6 consented three-person Meet, human review and any shared schema changes remain open. [Deployment run](https://github.com/anirudhbhatia-1/meetyou/actions/runs/47489521050) · [Handoff](../HANDOFF.md)
 
 ## What reached staging
 

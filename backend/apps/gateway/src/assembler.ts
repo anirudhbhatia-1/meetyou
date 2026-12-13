@@ -1,4 +1,4 @@
-import { LanguageTag, newUlid, Segment, type Lane } from '@meetyou/contracts';
+import { LanguageTag, newUlid, Segment, type Lane, type Word } from '@meetyou/contracts';
 import { asProvidedPolicy, type DisplayTextPolicy } from '@meetyou/hinglish';
 import type { SttResult } from '@meetyou/providers';
 
@@ -54,8 +54,19 @@ export class TranscriptAssembler {
     const echoFlags: { flag: boolean; late: boolean }[] = [];
     let invalid = 0;
     for (const run of splitBySpeaker(result)) {
-      const startMs = timeline.toSessionMs(run.startMs);
-      const endMs = Math.max(startMs, timeline.toSessionMs(run.endMs));
+      let { startMs, endMs } = timeline.toSessionRange(run.startMs, run.endMs);
+      const words: Word[] = [];
+      // Provider result bounds can exclude timed words, even within a single speaker's turn.
+      for (const word of run.words) {
+        const timing = timeline.toSessionRange(word.startMs, word.endMs);
+        startMs = Math.min(startMs, timing.startMs);
+        endMs = Math.max(endMs, timing.endMs);
+        words.push({
+          text: word.text,
+          ...timing,
+          ...(word.confidence !== undefined ? { confidence: word.confidence } : {}),
+        });
+      }
       const echo = this.#echo.check(lane, startMs, endMs, run.text);
       const speakerClusterId = lane === 'them' ? clusterId(run.speaker, streamId) : undefined;
       const parsed = Segment.safeParse({
@@ -70,12 +81,7 @@ export class TranscriptAssembler {
         rawText: run.text,
         language: languageTag(result.language),
         source: 'live',
-        words: run.words.map((w) => ({
-          text: w.text,
-          startMs: timeline.toSessionMs(w.startMs),
-          endMs: timeline.toSessionMs(w.endMs),
-          ...(w.confidence !== undefined ? { confidence: w.confidence } : {}),
-        })),
+        words,
         flags: echo.flag ? ['echo'] : [],
       });
       echoFlags.push(echo);

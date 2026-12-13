@@ -1,4 +1,4 @@
-import type { SttResult, SttWord } from '@meetyou/providers';
+import { timedWordsCoverText, type SttResult, type SttWord } from '@meetyou/providers';
 
 export interface SpeakerRun {
   speaker: number | undefined;
@@ -14,11 +14,14 @@ export interface SpeakerRun {
  */
 export function splitBySpeaker(result: SttResult): SpeakerRun[] {
   const words = result.words ?? [];
-  const speakers = new Set(words.map((w) => w.speaker));
-  if (words.length === 0 || speakers.size <= 1) {
+  const speaker = words[0]?.speaker;
+  const changesSpeaker = words.some((word) => word.speaker !== speaker);
+  const covered =
+    (changesSpeaker || speaker !== undefined) && timedWordsCoverText(result.text, words);
+  if (!changesSpeaker || !covered) {
     return [
       {
-        speaker: words[0]?.speaker,
+        speaker: covered ? speaker : undefined,
         text: result.text,
         startMs: result.startMs,
         endMs: result.endMs,
@@ -32,7 +35,8 @@ export function splitBySpeaker(result: SttResult): SpeakerRun[] {
     if (last !== undefined && last.speaker === word.speaker) {
       last.words.push(word);
       last.text += ` ${word.text}`;
-      last.endMs = word.endMs;
+      last.startMs = Math.min(last.startMs, word.startMs);
+      last.endMs = Math.max(last.endMs, word.endMs);
     } else {
       runs.push({
         speaker: word.speaker,

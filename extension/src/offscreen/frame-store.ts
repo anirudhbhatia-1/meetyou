@@ -18,7 +18,6 @@ export interface FrameStore {
   after(lane: Lane, afterSeq: number, limit: number): Promise<StoredFrame[]>;
   /** Removes frames of one lane with `seq <= upToSeq`. */
   prune(lane: Lane, upToSeq: number): Promise<void>;
-  count(): Promise<number>;
 }
 
 export class MemoryFrameStore implements FrameStore {
@@ -91,12 +90,20 @@ export class IdbFrameStore implements FrameStore {
     await idbDone(tx);
   }
 
+  /** Frames of this session still buffered, both lanes. */
   async count(): Promise<number> {
     const tx = this.#db.transaction(AUDIO_STORE, 'readonly');
-    const range = IDBKeyRange.bound(
-      [this.#sessionId, 'me', 0],
-      [this.#sessionId, 'them', Number.MAX_SAFE_INTEGER],
-    );
+    const range = IDBKeyRange.bound([this.#sessionId], [this.#sessionId, []]);
     return idbRequest(tx.objectStore(AUDIO_STORE).count(range));
+  }
+
+  async highestSeq(lane: Lane): Promise<number> {
+    const tx = this.#db.transaction(AUDIO_STORE, 'readonly');
+    const range = IDBKeyRange.bound(
+      [this.#sessionId, lane, 0],
+      [this.#sessionId, lane, Number.MAX_SAFE_INTEGER],
+    );
+    const cursor = await idbRequest(tx.objectStore(AUDIO_STORE).openKeyCursor(range, 'prev'));
+    return cursor === null ? -1 : (cursor.key as [string, Lane, number])[2];
   }
 }

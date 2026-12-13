@@ -25,6 +25,7 @@ import {
 } from './hooks.ts';
 import { LiveView, type LiveTab } from './LiveView.tsx';
 import { formatClock, headerFor, viewFor } from './panel-model.ts';
+import { RecoveryBanner } from './RecoveryBanner.tsx';
 import {
   ErrorView,
   NotesReadyView,
@@ -73,6 +74,7 @@ export function App() {
         <DevView state={state} meet={meet} onClose={() => setShowDev(false)} />
       ) : (
         <>
+          {view !== 'live' && <RecoveryBanner />}
           {view === 'ready' && <ReadyView />}
           {elsewhere && <SecondTabView />}
           {view === 'live' && !elsewhere && (

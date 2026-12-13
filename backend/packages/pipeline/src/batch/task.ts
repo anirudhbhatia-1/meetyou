@@ -5,12 +5,12 @@ import {
   storeSegments,
   transcriptLanguageMode,
   type Db,
-  type WorkspaceTx,
 } from '@meetyou/db';
 import { createLogger, errorCode } from '@meetyou/log';
 import {
   calendarKeyterms,
   sessionKeyterms,
+  timedWordsCoverText,
   type BatchSegment,
   type SttBatchProvider,
 } from '@meetyou/providers';
@@ -25,14 +25,14 @@ import {
   coversSpeech,
   hasSpeech,
   MATERIAL_CHANGE,
+  overlapsBeyondDrift,
   planRemoteReplacement,
-  speakerTurns,
   mapSegmentIds,
   transcriptChange,
 } from './align.ts';
 import { joinLaneAudio, type TimeMap } from './lane-audio.ts';
 import { addMissingCaptionLines } from './captions.ts';
-import { applySpeakerNames, loadSpeakerEvidence, participantRowsByExternalId } from './naming.ts';
+import { applySpeakerNames, loadSpeakerEvidence } from './naming.ts';
 
 export const MEETING_RETRANSCRIBE = 'meeting.retranscribe';
 
@@ -75,6 +75,8 @@ function permanent(error: unknown): boolean {
 interface NewSegment extends Segment {
   /** Batch diarization label on the `them` lane, before it becomes a cluster row. */
   cluster?: string;
+  /** The text crosses a recording pause and has no safe word boundary at which to split. */
+  spansPause?: boolean;
 }
 
 /** Words further apart than this on the session clock (a pause, a reconnect) start a new segment. */
@@ -83,7 +85,7 @@ const SPLIT_GAP_MS = 2_000;
 /**
  * Batch utterances on the session clock. The joined file has no silence for pauses, so the model
  * may run one utterance across one: it is split where its words jump across such a gap, so no
- * stored segment spans time that was never recorded.
+ * timed word run spans time that was never recorded.
  */
 export function toSegments(
   workspaceId: string,
@@ -94,40 +96,65 @@ export function toSegments(
 ): NewSegment[] {
   const passId = newUlid();
   return batch.flatMap((b) => {
-    const words = b.words.map((w) => ({
-      text: w.text,
-      startMs: time.toSession(w.startMs),
-      endMs: time.toSession(w.endMs),
-    }));
-    const runs: { speaker: number | undefined; words: typeof words }[] = [];
-    for (const [index, word] of words.entries()) {
-      const speaker = lane === 'them' ? (b.words[index]?.speaker ?? b.speaker) : undefined;
+    let fileStartMs = b.startMs;
+    let fileEndMs = b.endMs;
+    let startMs = time.toSession(b.startMs);
+    let endMs = time.toSession(b.endMs, b.endMs > b.startMs ? 'end' : 'start');
+    const words: NonNullable<Segment['words']> = [];
+    const runs: {
+      speaker: number | undefined;
+      words: typeof words;
+      startMs: number;
+      endMs: number;
+    }[] = [];
+    for (const w of b.words) {
+      const word = {
+        text: w.text,
+        startMs: time.toSession(w.startMs),
+        endMs: time.toSession(w.endMs, w.endMs > w.startMs ? 'end' : 'start'),
+      };
+      words.push(word);
+      // The provider's utterance bounds and word bounds can drift independently.
+      fileStartMs = Math.min(fileStartMs, w.startMs);
+      fileEndMs = Math.max(fileEndMs, w.endMs);
+      startMs = Math.min(startMs, word.startMs);
+      endMs = Math.max(endMs, word.endMs);
+      const speaker = lane === 'them' ? (w.speaker ?? b.speaker) : undefined;
       const run = runs.at(-1);
-      const last = run?.words.at(-1);
-      if (run && last && run.speaker === speaker && word.startMs - last.endMs <= SPLIT_GAP_MS) {
+      if (run && run.speaker === speaker && word.startMs - run.endMs <= SPLIT_GAP_MS) {
+        run.startMs = Math.min(run.startMs, word.startMs);
+        run.endMs = Math.max(run.endMs, word.endMs);
         run.words.push(word);
       } else {
-        runs.push({ speaker, words: [word] });
+        runs.push({ speaker, words: [word], startMs: word.startMs, endMs: word.endMs });
       }
     }
-    const pieces =
-      runs.length <= 1
-        ? [
-            {
-              text: b.text,
-              startMs: time.toSession(b.startMs),
-              endMs: time.toSession(b.endMs),
-              words,
-              speaker: runs[0]?.speaker ?? b.speaker,
-            },
-          ]
-        : runs.map(({ words, speaker }) => ({
-            text: words.map((w) => w.text).join(' '),
-            startMs: words[0]?.startMs ?? 0,
-            endMs: words.at(-1)?.endMs ?? 0,
+    const multipleRuns = runs.length > 1;
+    const inferredSpeaker = runs[0]?.speaker;
+    const covered =
+      (multipleRuns || (inferredSpeaker !== undefined && inferredSpeaker !== b.speaker)) &&
+      timedWordsCoverText(b.text, words);
+    const split = multipleRuns && covered;
+    const wholeSpeaker = covered ? inferredSpeaker : b.speaker;
+    // Runs cut only by a pause are one voice; only a speaker change leaves the line unassigned.
+    const mixedSpeakers = runs.some((run) => run.speaker !== inferredSpeaker);
+    const pieces = split
+      ? runs.map(({ words, speaker, startMs, endMs }) => ({
+          text: words.map((w) => w.text).join(' '),
+          startMs,
+          endMs,
+          words,
+          speaker,
+        }))
+      : [
+          {
+            text: b.text,
+            startMs,
+            endMs,
             words,
-            speaker,
-          }));
+            speaker: mixedSpeakers ? undefined : wholeSpeaker,
+          },
+        ];
     return pieces.map((piece) => {
       const cluster =
         lane === 'them' && piece.speaker !== undefined
@@ -139,6 +166,9 @@ export function toSegments(
         meetingId,
         lane,
         ...(cluster !== undefined ? { speakerClusterId: cluster, cluster } : {}),
+        ...(!split && piece.endMs - piece.startMs - (fileEndMs - fileStartMs) > SPLIT_GAP_MS
+          ? { spansPause: true }
+          : {}),
         startMs: piece.startMs,
         endMs: Math.max(piece.startMs, piece.endMs),
         text: piece.text,
@@ -163,10 +193,7 @@ export function retranscribeTask(deps: {
   db: Db;
   bucket: ObjectBucket;
   stt: SttBatchProvider | null;
-  /**
-   * ADR-0015: add Meet caption lines where the audio lost the words. Off until the web and side
-   * panel mark such lines as "from captions" (DESIGN addition pending).
-   */
+  /** ADR-0015: add marked caption lines where the audio lost the words. */
   captionCompleteness?: boolean;
 }) {
   return defineTask(
@@ -205,7 +232,7 @@ export function retranscribeTask(deps: {
       // "What people speak": the batch model transcribes only those languages (PRD ML-01).
       const language = await deps.db.inWorkspace(workspaceId, transcriptLanguageMode);
 
-      const candidates: NewSegment[] = [];
+      const transcribed: NewSegment[] = [];
       const reread: Lane[] = [];
       for (const lane of LANES) {
         const audio = await joinLaneAudio(deps.bucket, workspaceId, meetingId, lane);
@@ -238,7 +265,7 @@ export function retranscribeTask(deps: {
             .execute(),
         );
         reread.push(lane);
-        candidates.push(
+        transcribed.push(
           ...toSegments(workspaceId, meetingId, lane, result.segments, audio.timeMap).filter(
             (segment) => hasSpeech(segment.text),
           ),
@@ -252,12 +279,15 @@ export function retranscribeTask(deps: {
       const outcome = await deps.db.inWorkspace(workspaceId, async (tx) => {
         // Serialized with summary writes; the meeting may have been deleted during the STT calls.
         if (!(await lockMeeting(tx, meetingId))) return null;
-        /** ADR-0015 §3.3: caption lines where the audio lost the words, when switched on. */
-        const addCaptionLines = async (t: WorkspaceTx): Promise<number> => {
-          if (deps.captionCompleteness !== true) return 0;
-          const { participants } = await loadSpeakerEvidence(t, meetingId);
-          return addMissingCaptionLines(t, meetingId, participantRowsByExternalId(participants));
-        };
+        // Planning, naming and caption completion use the same meeting-local evidence.
+        const evidence =
+          reread.includes('them') || deps.captionCompleteness
+            ? await loadSpeakerEvidence(tx, meetingId)
+            : undefined;
+        const addCaptionLines = () =>
+          deps.captionCompleteness && evidence
+            ? addMissingCaptionLines(tx, meetingId, evidence.rowOf, evidence.captions)
+            : 0;
         const existing = await tx
           .selectFrom('transcriptSegments as s')
           .leftJoin('speakerClusters as c', 'c.id', 's.speakerClusterId')
@@ -273,6 +303,8 @@ export function retranscribeTask(deps: {
           ])
           .where('s.meetingId', '=', meetingId)
           .where('s.lane', 'in', reread)
+          // Caption supplements can have their own citations even when audio overlaps them.
+          .where('s.source', '!=', 'caption')
           .orderBy('s.startMs')
           .execute();
         const timed = existing.map((s) => ({
@@ -280,6 +312,13 @@ export function retranscribeTask(deps: {
           startMs: Number(s.startMs),
           endMs: Number(s.endMs),
         }));
+        const candidates = transcribed.filter(
+          (line) =>
+            !line.spansPause ||
+            !timed.some(
+              (old) => old.lane === line.lane && overlaps(old, line) && hasSpeech(old.text),
+            ),
+        );
         // Echo (the other lane heard through the mic) stays echo: a new `me` segment mostly
         // inside live echo is flagged too, so it never becomes a citation.
         const echo = timed.filter((s) => s.lane === 'me' && (s.flags ?? []).includes('echo'));
@@ -308,12 +347,12 @@ export function retranscribeTask(deps: {
         let keptRemote = new Set<string>();
         let remoteFresh = remoteBatch;
         const reasons = { coverage: 0, voices: 0, names: 0 };
-        if (lanes.includes('them')) {
-          const { participants, signals } = await loadSpeakerEvidence(tx, meetingId);
+        if (lanes.includes('them') && evidence) {
+          const { participants, turns } = evidence;
           const plan = planRemoteReplacement(
             remote,
             remoteBatch,
-            speakerTurns(signals),
+            turns,
             new Set(participants.filter((p) => p.isSelf).map((p) => p.id)),
           );
           const replacesSomething =
@@ -332,78 +371,98 @@ export function retranscribeTask(deps: {
         let fresh = candidates.filter(
           (s) => lanes.includes(s.lane) && (s.lane !== 'them' || freshIds.has(s.id)),
         );
-        const spoken = (texts: { text: string; echo: boolean; startMs: number }[]) =>
-          texts
-            .filter((t) => !t.echo)
-            .sort((a, b) => a.startMs - b.startMs)
-            .map((t) => t.text);
-        const asText = (s: { text: string; flags?: string[] | null; startMs: number }) => ({
-          text: s.text,
-          echo: (s.flags ?? []).includes('echo'),
-          startMs: s.startMs,
-        });
+        // transcriptChange compares word counts, independent of row order.
+        const spoken = (rows: { text: string; flags?: string[] | null }[]) =>
+          rows.filter((row) => !row.flags?.includes('echo')).map((row) => row.text);
         // Measured over the whole re-read lanes: lines kept live count on both sides.
         const keptLive = timed.filter((s) => keptRemote.has(s.id) && lanes.includes(s.lane));
         const change = transcriptChange(
-          spoken(timed.filter((s) => lanes.includes(s.lane)).map(asText)),
-          spoken([...keptLive, ...fresh].map(asText)),
+          spoken(timed.filter((s) => lanes.includes(s.lane))),
+          spoken([...keptLive, ...fresh]),
         );
 
-        // A second voice can be the only correction. Keep the microphone lane intact when
-        // the batch pass recovers distinct turns within the same live text.
-        const recoveredTurns =
-          change < MATERIAL_CHANGE &&
-          lanes.includes('them') &&
-          remote.some((old) => {
-            if (old.participantId !== null) return false;
-            const pieces = remoteBatch.filter((s) => overlaps(s, old));
-            if (
-              pieces.length < 2 ||
-              pieces.some((s) => !s.cluster || s.startMs < old.startMs || s.endMs > old.endMs)
-            )
-              return false;
-            return (
-              new Set(pieces.map((s) => s.cluster)).size > 1 &&
-              transcriptChange(
-                [old.text],
-                pieces.map((s) => s.text),
-              ) === 0
-            );
-          });
-        if (recoveredTurns) {
-          lanes = ['them'];
-          live = remote.filter((s) => !keptRemote.has(s.id));
-          fresh = remoteBatch.filter((s) => freshIds.has(s.id));
-        } else if (change < MATERIAL_CHANGE) {
-          // Align this pass's diarization to retained rows using the same coverage and
-          // conflict rules as names. The temporary voices never replace live cluster IDs.
-          const voices = carryNames(
-            remoteBatch.map((s) => ({ ...s, person: s.cluster })),
-            remote,
-          );
-          const named = lanes.includes('them')
-            ? await applySpeakerNames(tx, meetingId, undefined, voices)
-            : 0;
-          const captionLines = await addCaptionLines(tx);
-          // Lines added from captions change what the notes can cite: rewrite them.
-          if (captionLines > 0) {
-            await enqueue(
-              tx,
-              summarizeJob,
-              { workspaceId, meetingId, reason: 'batch' },
-              { jobKey: summarizeJobKey(meetingId, 'batch') },
-            );
+        if (change < MATERIAL_CHANGE) {
+          // A speaker split can justify replacing its own line below the rewrite threshold.
+          const recoveredTurns = new Map<string, NewSegment[]>();
+          if (lanes.includes('them')) {
+            for (const old of remote) {
+              if (old.participantId !== null || keptRemote.has(old.id)) continue;
+              const pieces = remoteFresh.filter((s) => overlaps(s, old));
+              if (
+                pieces.length < 2 ||
+                pieces.some((s) => !s.cluster || s.startMs < old.startMs || s.endMs > old.endMs) ||
+                new Set(pieces.map((s) => s.cluster)).size < 2 ||
+                !timedWordsCoverText(old.text, pieces)
+              )
+                continue;
+              // Do not add competing evidence over a different live line that will be kept.
+              if (
+                pieces.some((piece) =>
+                  remote.some((s) => s.id !== old.id && overlapsBeyondDrift(s, piece)),
+                )
+              ) {
+                continue;
+              }
+              recoveredTurns.set(old.id, pieces);
+            }
           }
-          return {
-            replaced: false,
-            change,
-            named,
-            laneCount: lanes.length,
-            segmentCount: fresh.length,
-            captionLines,
-          };
+          // A single reply can change a decision without moving the meeting-wide score by 5%.
+          // Append isolated new speech only when the rest of the lane has the same words.
+          const recovered =
+            change === 0
+              ? []
+              : lanes.flatMap((lane) => {
+                  const previous = timed.filter((s) => s.lane === lane);
+                  const next = fresh.filter((s) => s.lane === lane && !s.flags.includes('echo'));
+                  const additions = new Set(
+                    next.filter(
+                      (s) =>
+                        s.endMs > s.startMs && !previous.some((old) => overlapsBeyondDrift(old, s)),
+                    ),
+                  );
+                  if (!additions.size) return [];
+                  const unchanged =
+                    transcriptChange(
+                      spoken(live.filter((s) => s.lane === lane)),
+                      next.filter((s) => !additions.has(s)).map((s) => s.text),
+                    ) === 0;
+                  return unchanged ? [...additions] : [];
+                });
+          if (recoveredTurns.size > 0) {
+            lanes = ['them'];
+            live = remote.filter((s) => recoveredTurns.has(s.id));
+            fresh = [...recoveredTurns.values()].flat().concat(recovered);
+          } else {
+            if (recovered.length > 0) await storeSegments(tx, recovered, () => `spc_${newUlid()}`);
+            // Align this pass's diarization to retained rows using the same coverage and
+            // conflict rules as names. The temporary voices never replace live cluster IDs.
+            const voices = carryNames(
+              remoteFresh.map((s) => ({ ...s, person: s.cluster })),
+              remote,
+            );
+            const named = lanes.includes('them')
+              ? await applySpeakerNames(tx, meetingId, undefined, voices, evidence)
+              : 0;
+            const captionLines = await addCaptionLines();
+            // New speech changes what the notes can cite, even below the rewrite threshold.
+            if (captionLines > 0 || recovered.length > 0) {
+              await enqueue(
+                tx,
+                summarizeJob,
+                { workspaceId, meetingId, reason: 'batch' },
+                { jobKey: summarizeJobKey(meetingId, 'batch') },
+              );
+            }
+            return {
+              replaced: false,
+              change,
+              named,
+              laneCount: lanes.length,
+              segmentCount: fresh.length,
+              captionLines,
+            };
+          }
         }
-
         await storeSegments(tx, fresh, () => `spc_${newUlid()}`);
         const ids = mapSegmentIds(live, fresh);
         // Citations first (NO ACTION foreign key): each old ID points to its new segment.
@@ -480,8 +539,10 @@ export function retranscribeTask(deps: {
             ),
           )
           .execute();
-        const count = lanes.includes('them') ? await applySpeakerNames(tx, meetingId, carried) : 0;
-        const captionLines = await addCaptionLines(tx);
+        const count = lanes.includes('them')
+          ? await applySpeakerNames(tx, meetingId, carried, undefined, evidence)
+          : 0;
+        const captionLines = await addCaptionLines();
         await enqueue(
           tx,
           summarizeJob,

@@ -1,10 +1,13 @@
-import { decodeAudioFrame, type Lane } from '@meetyou/contracts';
-import { describe, expect, it } from 'vitest';
+import { decodeAudioFrame, type ClientMessage, type Lane } from '@meetyou/contracts';
+import { describe, expect, it, vi } from 'vitest';
 
 import type { StreamLink } from '../messages.ts';
-import { MemoryFrameStore } from './frame-store.ts';
+import { replayAudio, replayDeadlineMs } from './audio-replay.ts';
+import { IdbFrameStore, MemoryFrameStore, type StoredFrame } from './frame-store.ts';
 import {
   StreamClient,
+  OPUS_FORMAT,
+  PCM16_FORMAT,
   SUBPROTOCOL,
   TOKEN_PROTOCOL_PREFIX,
   type SocketLike,
@@ -42,6 +45,7 @@ class FakeGateway {
   pending: Record<Lane, number[]> = { me: [], them: [] };
   protocols: string[][] = [];
   socket: FakeSocket | null = null;
+  autoReady = true;
   /** Text messages received, as `type` or `control:<action>`. */
   received: string[] = [];
 
@@ -58,13 +62,13 @@ class FakeGateway {
   }
 
   receiveText(socket: FakeSocket, text: string): void {
-    const msg = JSON.parse(text) as { type: string; action?: string };
-    this.received.push(msg.type === 'control' ? `control:${msg.action ?? ''}` : msg.type);
-    if (msg.type === 'hello') {
+    const msg = JSON.parse(text) as ClientMessage;
+    this.received.push(msg.type === 'control' ? `control:${msg.action}` : msg.type);
+    if (msg.type === 'hello' && this.autoReady) {
       socket.reply({
         type: 'ready',
-        sessionId: 's1',
-        acceptedFormat: { codec: 'pcm16', sampleRate: 16000, channels: 1, frameMs: 100 },
+        sessionId: msg.sessionId,
+        acceptedFormat: msg.format,
         durableUpTo: { me: this.lastDurable('me'), them: this.lastDurable('them') },
       });
     }
@@ -97,6 +101,7 @@ class FakeGateway {
 class FakeSocket implements SocketLike {
   binaryType: BinaryType = 'blob';
   bufferedAmount = 0;
+  readyState = 1;
   onopen: ((event: Event) => void) | null = null;
   onmessage: ((event: MessageEvent) => void) | null = null;
   onclose: ((event: CloseEvent) => void) | null = null;
@@ -114,7 +119,10 @@ class FakeSocket implements SocketLike {
   }
 
   close(): void {
-    if (this.#gateway.socket === this) this.#gateway.socket = null;
+    if (this.#gateway.socket === this) {
+      this.#gateway.socket = null;
+      this.#gateway.pending = { me: [], them: [] };
+    }
   }
 
   reply(message: unknown): void {
@@ -301,5 +309,231 @@ describe('StreamClient', () => {
     await settle();
     expect((await stopped).unacked).toBe(10);
     expect(await store.count()).toBe(10);
+  });
+
+  it('resumes pumping when a new socket becomes ready during a buffer read', async () => {
+    const { store, gateway, timers, client } = setup();
+    const frame = { lane: 'me', seq: 0, captureMs: 0, payload: new Uint8Array(4) } as const;
+    let finishRead: (frames: StoredFrame[]) => void = () => undefined;
+    vi.spyOn(store, 'after').mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finishRead = resolve;
+        }),
+    );
+    await store.put(frame);
+    client.frameWritten('me', frame.seq);
+    client.start();
+    await settle();
+    gateway.drop();
+    timers.runPending();
+    await settle();
+    expect(gateway.pending.me).toEqual([]);
+    finishRead([frame]);
+    await settle();
+    expect(gateway.pending.me).toEqual([0]);
+  });
+
+  it('sends end after ready wakes a stop with no stored frames', async () => {
+    const { gateway, client } = setup();
+    client.start();
+    const stopped = client.stop(0);
+    await expect(stopped).resolves.toEqual({ endSent: true, unacked: 0 });
+    expect(gateway.received).toEqual(['hello', 'control:end']);
+  });
+
+  it('does not count a closing socket as having sent end', async () => {
+    const { gateway, timers, client } = setup();
+    client.start();
+    await settle();
+    (gateway.socket as FakeSocket).readyState = 2;
+    const stopped = client.stop(0, 0);
+    await settle();
+    timers.runPending();
+    await expect(stopped).resolves.toEqual({ endSent: false, unacked: 0 });
+    expect(gateway.received).toEqual(['hello']);
+  });
+
+  it.each([
+    { sessionId: 'wrong-session', acceptedFormat: PCM16_FORMAT, durableUpTo: { me: 1, them: 1 } },
+    { sessionId: 's1', acceptedFormat: OPUS_FORMAT, durableUpTo: { me: 1, them: 1 } },
+    { sessionId: 's1', acceptedFormat: PCM16_FORMAT, durableUpTo: { me: 2, them: 1 } },
+  ])('keeps buffered audio and retries after a mismatched ready (%j)', async (ready) => {
+    const { store, gateway, timers, links, client, write } = setup();
+    gateway.autoReady = false;
+    await write(2);
+    client.start();
+    await settle();
+
+    gateway.socket?.reply({ type: 'ready', ...ready });
+    await settle();
+    expect(links.at(-1)).toBe('reconnecting');
+    expect(client.acked).toEqual({ me: -1, them: -1 });
+    expect(await store.count()).toBe(4);
+
+    gateway.autoReady = true;
+    timers.runPending();
+    await settle();
+    expect(gateway.pending).toEqual({ me: [0, 1], them: [0, 1] });
+  });
+
+  it('ignores pre-ready, out-of-range and late acknowledgments and duplicate ready', async () => {
+    const { store, gateway, client, write } = setup();
+    gateway.autoReady = false;
+    await write(2);
+    client.start();
+    await settle();
+    const socket = gateway.socket as FakeSocket;
+    socket.reply({ type: 'ack', lane: 'me', upToSeq: 0 });
+    await settle();
+    expect(await store.count()).toBe(4);
+
+    const ready = {
+      type: 'ready',
+      sessionId: 's1',
+      acceptedFormat: PCM16_FORMAT,
+      durableUpTo: { me: -1, them: -1 },
+    };
+    socket.reply(ready);
+    await settle();
+    const sent = vi.spyOn(gateway, 'receiveBinary');
+    socket.reply(ready);
+    socket.reply({ type: 'ack', lane: 'me', upToSeq: 2 });
+    await settle();
+    expect(sent).not.toHaveBeenCalled();
+    expect(await store.count()).toBe(4);
+
+    gateway.flush(socket, 'me');
+    socket.reply({ type: 'ack', lane: 'me', upToSeq: 0 });
+    socket.reply({ type: 'ack', lane: 'me', upToSeq: 1 });
+    await settle();
+    expect(client.acked).toEqual({ me: 1, them: -1 });
+    expect(await store.count()).toBe(2);
+  });
+
+  it('recovers a failed buffer read during stop without waiting for another frame', async () => {
+    const { store, gateway, timers, links, client, write } = setup();
+    await write(2);
+    vi.spyOn(store, 'after').mockRejectedValueOnce(new Error('read failed'));
+    client.start();
+    await settle();
+    expect(links.at(-1)).toBe('reconnecting');
+    expect(await store.count()).toBe(4);
+
+    timers.runPending();
+    const stopped = client.stop(200);
+    await settle();
+    expect(gateway.received).toContain('control:end');
+    for (const lane of LANES) gateway.flush(gateway.socket as FakeSocket, lane);
+    await expect(stopped).resolves.toEqual({ unacked: 0, endSent: true });
+  });
+
+  it.each(['throwing', 'closing'])(
+    'retries audio after a %s socket interrupts a batch',
+    async (mode) => {
+      const { store, gateway, timers, links, client, write } = setup();
+      await write(2);
+      client.start();
+      // The first store read yields after ready, leaving time for a state change before binary send.
+      const originalAfter = store.after.bind(store);
+      vi.spyOn(store, 'after').mockImplementationOnce(async (lane, afterSeq, limit) => {
+        const socket = gateway.socket as FakeSocket;
+        if (mode === 'closing') socket.readyState = 2;
+        else
+          vi.spyOn(socket, 'send').mockImplementationOnce(() => {
+            throw new Error('send failed');
+          });
+        return originalAfter(lane, afterSeq, limit);
+      });
+      await settle();
+      expect(links.at(-1)).toBe('reconnecting');
+      expect(client.backlogMs()).toBe(200);
+      expect(await store.count()).toBe(4);
+
+      timers.runPending();
+      await settle();
+      expect(gateway.pending).toEqual({ me: [0, 1], them: [0, 1] });
+      expect(client.backlogMs()).toBe(0);
+    },
+  );
+});
+
+describe('replayAudio', () => {
+  it.each([1, 3])(
+    'replays only beyond the durable position (%i) and ends the session',
+    async (me) => {
+      const gateway = new FakeGateway();
+      gateway.durable.me = Array.from({ length: me + 1 }, (_, seq) => seq);
+      const store = new MemoryFrameStore();
+      await store.put({ lane: 'me', seq: 2, captureMs: 200, payload: new Uint8Array(4) });
+      await store.put({ lane: 'them', seq: 0, captureMs: 0, payload: new Uint8Array(4) });
+      vi.stubGlobal('WebSocket', function openReplaySocket(_url: string, protocols: string[]) {
+        return gateway.open(protocols);
+      });
+      vi.spyOn(IdbFrameStore.prototype, 'highestSeq').mockImplementation((lane) =>
+        Promise.resolve(lane === 'me' ? 2 : 0),
+      );
+      vi.spyOn(IdbFrameStore.prototype, 'after').mockImplementation(store.after.bind(store));
+      vi.spyOn(IdbFrameStore.prototype, 'prune').mockImplementation(store.prune.bind(store));
+      vi.spyOn(IdbFrameStore.prototype, 'count').mockImplementation(store.count.bind(store));
+      try {
+        const replayed = replayAudio({} as IDBDatabase, {
+          sessionId: 's1',
+          codec: 'opus',
+          streamUrl: 'ws://localhost:8787/v1/stream',
+          getToken: () => Promise.resolve('replay-token'),
+        });
+        await settle();
+        expect(gateway.received).toEqual(['hello', 'control:end']);
+        expect(gateway.pending).toEqual({ me: me < 2 ? [2] : [], them: [0] });
+        expect(await store.count()).toBe(me < 2 ? 2 : 1);
+        for (const lane of LANES) gateway.flush(gateway.socket as FakeSocket, lane);
+        await expect(replayed).resolves.toBe(true);
+        expect(await store.count()).toBe(0);
+      } finally {
+        vi.restoreAllMocks();
+        vi.unstubAllGlobals();
+      }
+    },
+  );
+
+  it('ends at the recorded audio and allows a backlog-sized deadline', async () => {
+    const gateway = new FakeGateway();
+    const store = new MemoryFrameStore();
+    const frames = 36_000;
+    await store.put({ lane: 'me', seq: 7, captureMs: 700, payload: new Uint8Array(4) });
+    await store.put({
+      lane: 'them',
+      seq: 35_999,
+      captureMs: 3_599_900,
+      payload: new Uint8Array(4),
+    });
+    vi.stubGlobal('WebSocket', function openReplaySocket(_url: string, protocols: string[]) {
+      return gateway.open(protocols);
+    });
+    vi.spyOn(IdbFrameStore.prototype, 'highestSeq').mockImplementation((lane) =>
+      Promise.resolve(lane === 'me' ? 7 : 35_999),
+    );
+    vi.spyOn(IdbFrameStore.prototype, 'after').mockImplementation(store.after.bind(store));
+    vi.spyOn(IdbFrameStore.prototype, 'prune').mockImplementation(store.prune.bind(store));
+    vi.spyOn(IdbFrameStore.prototype, 'count').mockResolvedValue(frames);
+    const stop = vi
+      .spyOn(StreamClient.prototype, 'stop')
+      .mockResolvedValue({ endSent: true, unacked: 0 });
+    try {
+      await replayAudio({} as IDBDatabase, {
+        sessionId: 's1',
+        codec: 'pcm16',
+        streamUrl: 'ws://localhost:8787/v1/stream',
+        getToken: () => Promise.resolve('replay-token'),
+      });
+      expect(stop).toHaveBeenCalledExactlyOnceWith(3_600_000, replayDeadlineMs(frames));
+      expect(replayDeadlineMs(frames)).toBeGreaterThan(5 * 60_000);
+      expect(replayDeadlineMs(10)).toBeLessThan(15_000);
+      expect(replayDeadlineMs(10_000_000)).toBe(10 * 60_000);
+    } finally {
+      vi.restoreAllMocks();
+      vi.unstubAllGlobals();
+    }
   });
 });

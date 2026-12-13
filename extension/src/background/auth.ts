@@ -50,7 +50,9 @@ export interface AuthOptions {
 
 export class ExtensionAuth {
   readonly #options: AuthOptions;
-  #refreshing: Promise<string | null> | null = null;
+  #credentialRevision = 0;
+  #credentialWrites = Promise.resolve();
+  #refreshing: { revision: number; token: Promise<string | null> } | null = null;
 
   constructor(options: AuthOptions) {
     this.#options = options;
@@ -58,6 +60,7 @@ export class ExtensionAuth {
 
   /** Interactive Google sign-in; the panel's click is the user gesture Chrome asks for. */
   async signIn(): Promise<Account> {
+    const revision = this.#credentialRevision;
     const redirectUri = chrome.identity.getRedirectURL('oauth2');
     const verifier = randomString();
     const state = randomString();
@@ -86,60 +89,78 @@ export class ExtensionAuth {
     const tokens = TokenResponse.parse(
       await this.#post('/v1/auth/google', { code, codeVerifier: verifier, redirectUri }),
     );
-    await this.#save(tokens);
     const account = await this.#profile(tokens.accessToken);
-    await chrome.storage.local.set({ [ACCOUNT_KEY]: account });
+    if (revision !== this.#credentialRevision) throw new SignInError('account changed');
+    const saved = await this.#writeCredentials(++this.#credentialRevision, async () => {
+      // Keep the profile with its refresh token if the worker stops while saving credentials.
+      await chrome.storage.session.remove(ACCESS_KEY);
+      await this.#save(tokens, account);
+    });
+    if (!saved) throw new SignInError('account changed');
     return account;
   }
 
   /** A valid access token, refreshed when needed; null when signed out. */
   async accessToken(): Promise<string | null> {
+    const revision = this.#credentialRevision;
+    await this.#credentialWrites;
     const stored = (await chrome.storage.session.get(ACCESS_KEY))[ACCESS_KEY] as
       StoredAccess | undefined;
+    if (revision !== this.#credentialRevision) return null;
     if (stored !== undefined && Date.now() < stored.expiresAt - EARLY_MS) return stored.token;
-    this.#refreshing ??= this.#refresh().finally(() => {
-      this.#refreshing = null;
+    if (this.#refreshing?.revision === revision) return this.#refreshing.token;
+    const token = this.#refresh(revision).finally(() => {
+      if (this.#refreshing?.token === token) this.#refreshing = null;
     });
-    return this.#refreshing;
+    this.#refreshing = { revision, token };
+    return token;
   }
 
   async signOut(): Promise<void> {
-    const refreshToken = (await chrome.storage.local.get(REFRESH_KEY))[REFRESH_KEY];
-    await this.#clear();
+    let refreshToken: unknown;
+    await this.#writeCredentials(++this.#credentialRevision, async () => {
+      refreshToken = (await chrome.storage.local.get(REFRESH_KEY))[REFRESH_KEY];
+      await this.#clear();
+    });
     if (typeof refreshToken === 'string') {
       // Best effort: the token is already gone from this browser.
       await this.#post('/v1/auth/logout', { refreshToken }).catch(() => undefined);
     }
   }
 
-  async #refresh(): Promise<string | null> {
+  async #refresh(revision: number): Promise<string | null> {
     const refreshToken = (await chrome.storage.local.get(REFRESH_KEY))[REFRESH_KEY];
-    if (typeof refreshToken !== 'string') return null;
+    if (typeof refreshToken !== 'string' || revision !== this.#credentialRevision) return null;
     let body: unknown;
     try {
       body = await this.#post('/v1/auth/refresh', { refreshToken });
     } catch (error: unknown) {
       // 400/401: expired, revoked or reused — sign in again. Anything else may pass.
       if (error instanceof HttpError && (error.status === 400 || error.status === 401)) {
-        await this.#clear();
+        await this.#writeCredentials(revision, () => this.#clear());
         return null;
       }
       throw error;
     }
     const tokens = TokenResponse.parse(body);
-    await this.#save(tokens);
-    return tokens.accessToken;
+    const saved = await this.#writeCredentials(revision, () => this.#save(tokens));
+    return saved ? tokens.accessToken : null;
   }
 
   /** Populates `displayName` for already-signed-in accounts before Meet self-tile checks run. */
   async refreshProfile(accessToken?: string): Promise<Account | null> {
+    const revision = this.#credentialRevision;
     const stored = parseAccount(await chrome.storage.local.get(ACCOUNT_KEY));
+    if (revision !== this.#credentialRevision) return null;
     if (stored?.displayName !== undefined) return stored;
     const token = accessToken ?? (await this.accessToken());
+    if (revision !== this.#credentialRevision) return null;
     if (token === null) return stored;
     const account = await this.#profile(token);
-    await chrome.storage.local.set({ [ACCOUNT_KEY]: account });
-    return account;
+    const saved = await this.#writeCredentials(revision, () =>
+      chrome.storage.local.set({ [ACCOUNT_KEY]: account }),
+    );
+    return saved ? account : null;
   }
 
   async #profile(accessToken: string): Promise<Account> {
@@ -153,13 +174,30 @@ export class ExtensionAuth {
     return displayName === '' ? { email: me.email } : { email: me.email, displayName };
   }
 
-  async #save(tokens: TokenResponse): Promise<void> {
-    await chrome.storage.local.set({ [REFRESH_KEY]: tokens.refreshToken });
+  async #save(tokens: TokenResponse, account?: Account): Promise<void> {
+    await chrome.storage.local.set({
+      [REFRESH_KEY]: tokens.refreshToken,
+      ...(account === undefined ? {} : { [ACCOUNT_KEY]: account }),
+    });
     const access: StoredAccess = {
       token: tokens.accessToken,
       expiresAt: Date.parse(tokens.accessExpiresAt),
     };
     await chrome.storage.session.set({ [ACCESS_KEY]: access });
+  }
+
+  /** Wait for older writes already in progress and discard late responses for another account. */
+  #writeCredentials(revision: number, write: () => Promise<void>): Promise<boolean> {
+    const result = this.#credentialWrites.then(async () => {
+      if (revision !== this.#credentialRevision) return false;
+      await write();
+      return revision === this.#credentialRevision;
+    });
+    this.#credentialWrites = result.then(
+      () => undefined,
+      () => undefined,
+    );
+    return result;
   }
 
   async #clear(): Promise<void> {

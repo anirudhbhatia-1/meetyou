@@ -2,6 +2,7 @@
 .env
 .env.*
 node_modules/
+.pnpm-store/
 # Never commit meeting audio or real transcripts (AGENTS.md §8)
 *.wav
 *.mp3

@@ -31,29 +31,44 @@ export function openMinutesDb(): Promise<IDBDatabase> {
   return idbRequest(request);
 }
 
+export async function deleteSessionAudio(db: IDBDatabase, sessionId: string): Promise<void> {
+  const tx = db.transaction(AUDIO_STORE, 'readwrite');
+  tx.objectStore(AUDIO_STORE).delete(sessionKeyRange(sessionId));
+  await idbDone(tx);
+}
+
+/** Session IDs that still have audio frames, read from keys only (no payloads). */
+export async function audioSessionIds(db: IDBDatabase): Promise<string[]> {
+  const tx = db.transaction(AUDIO_STORE, 'readonly');
+  const request = tx.objectStore(AUDIO_STORE).openKeyCursor();
+  const ids: string[] = [];
+  await new Promise<void>((resolve, reject) => {
+    request.onerror = () => reject(request.error ?? new Error('IndexedDB cursor failed'));
+    request.onsuccess = () => {
+      const cursor = request.result;
+      if (cursor === null) return resolve();
+      const sessionId = (cursor.key as [string, string, number])[0];
+      ids.push(sessionId);
+      // Skip the rest of this session's frames.
+      cursor.continue([sessionId, []]);
+    };
+  });
+  return ids;
+}
+
 /**
  * Removes everything this computer still holds for one recording (DESIGN §9 "Stop and delete",
  * FR-CON-04): buffered audio frames and video fragments. Keys start with the session ID.
  */
-/**
- * Clears every buffered audio frame. Run at offscreen startup, when no capture exists: rows left
- * by lossy sessions were never pruned and grew without bound (2026-11-09 audit). FR-CAP-08 crash
- * recovery (AUDIT S5-X1) will replace this with per-session recovery.
- */
-export async function clearAudioBuffer(db: IDBDatabase): Promise<number> {
-  const tx = db.transaction(AUDIO_STORE, 'readwrite');
-  const store = tx.objectStore(AUDIO_STORE);
-  const count = await idbRequest(store.count());
-  if (count > 0) store.clear();
-  await idbDone(tx);
-  return count;
-}
-
 export async function deleteSessionData(db: IDBDatabase, sessionId: string): Promise<void> {
-  // Arrays sort after strings, so [sessionId, []] is past every [sessionId, lane|part, …] key.
-  const range = IDBKeyRange.bound([sessionId], [sessionId, []]);
+  const range = sessionKeyRange(sessionId);
   const tx = db.transaction([AUDIO_STORE, VIDEO_STORE], 'readwrite');
   tx.objectStore(AUDIO_STORE).delete(range);
   tx.objectStore(VIDEO_STORE).delete(range);
   await idbDone(tx);
+}
+
+function sessionKeyRange(sessionId: string): IDBKeyRange {
+  // Arrays sort after strings, so [sessionId, []] is past every [sessionId, lane|part, …] key.
+  return IDBKeyRange.bound([sessionId], [sessionId, []]);
 }

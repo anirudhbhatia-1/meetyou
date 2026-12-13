@@ -15,7 +15,7 @@ import {
 } from '../messages.ts';
 import { CaptureStartError } from './capture.ts';
 import { devSessionSource, putFragment, signDevVideoFragments } from './dev-gateway.ts';
-import { clearAudioBuffer, openMinutesDb } from './idb.ts';
+import { openMinutesDb } from './idb.ts';
 import { startRecorder, type Recorder, type SessionSource } from './recorder.ts';
 import type { VideoQuality } from './video-recorder.ts';
 import {
@@ -27,9 +27,8 @@ import {
 } from './video-uploader.ts';
 
 let recorder: Recorder | null = null;
+let starting: Promise<CaptureStartResult> | null = null;
 let uploader: Promise<VideoUploader | null> | null = null;
-/** Stopped recordings still sending buffered audio (FR-CAP-07); the document stays open for them. */
-const drains = new Set<Promise<void>>();
 /** Stopped recorders whose audio is still draining: video must wait for them too (audio first). */
 const draining = new Set<Recorder>();
 /** Stops in progress; until they register their drain, the document is not idle. */
@@ -160,7 +159,7 @@ function videoUploader(): Promise<VideoUploader | null> {
 
 /** Tells the service worker it may close the document: no recording, audio drain or video left. */
 function isBusy(): boolean {
-  return recorder !== null || stopping > 0 || drains.size > 0 || !videoIdle;
+  return starting !== null || recorder !== null || stopping > 0 || draining.size > 0 || !videoIdle;
 }
 
 function reportIdleIfDone(): void {
@@ -176,13 +175,23 @@ async function stopRecorder(current: Recorder): Promise<void> {
   stopping += 1;
   try {
     const { drained } = await current.stop();
-    drains.add(drained);
     draining.add(current);
-    void drained.finally(() => {
-      drains.delete(drained);
-      draining.delete(current);
-      reportIdleIfDone();
-    });
+    void drained
+      .catch((error: unknown) => {
+        logError('audio drain failed', error);
+        return false;
+      })
+      .then((complete) => {
+        if (API_URL !== '')
+          notifyBackground({
+            target: 'background',
+            type: 'capture.audio_drained',
+            sessionId: current.sessionId,
+            complete,
+          });
+        draining.delete(current);
+        reportIdleIfDone();
+      });
   } finally {
     stopping -= 1;
   }
@@ -246,6 +255,16 @@ async function start(
       videoQuality,
       session: sessionSource(session),
       preferredCodec: AUDIO_CODEC,
+      async checkpoint(codec) {
+        if (!session) return;
+        const stored = await chrome.runtime.sendMessage({
+          target: 'background',
+          type: 'capture.audio_started',
+          sessionId: session.sessionId,
+          codec,
+        } satisfies BackgroundMessage);
+        if (stored !== true) throw new Error('Audio checkpoint unavailable');
+      },
       workletUrl: chrome.runtime.getURL('offscreen/pcm-worklet.js'),
       events: {
         onTabEnded: () => notifyBackground({ target: 'background', type: 'capture.tab_ended' }),
@@ -306,7 +325,7 @@ async function stop(): Promise<CaptureStopReply> {
     videos.kick();
     videoPending = await videos.pending();
   }
-  return { ok: true, uploading: drains.size > 0 || videoPending > 0 };
+  return { ok: true, uploading: draining.size > 0 || videoPending > 0 };
 }
 
 chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
@@ -323,10 +342,21 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   };
 
   switch (parsed.type) {
-    case 'capture.start':
-      return reply(start(parsed.streamId, parsed.recordVideo, parsed.videoQuality, parsed.session));
+    case 'capture.start': {
+      const task = start(
+        parsed.streamId,
+        parsed.recordVideo,
+        parsed.videoQuality,
+        parsed.session,
+      ).finally(() => {
+        if (starting === task) starting = null;
+      });
+      starting = task;
+      return reply(task);
+    }
     case 'capture.stop':
-      return reply(stop());
+      // A lost start reply can send Stop while the previous request is still opening capture.
+      return reply(starting === null ? stop() : starting.then(stop, stop));
     case 'capture.pause':
       return reply((recorder?.pause() ?? Promise.resolve()).then(() => ({ ok: true })));
     case 'capture.mic_muted':
@@ -386,16 +416,12 @@ void videoUploader().then(async (current) => {
 void openMinutesDb()
   .then(async (db) => {
     try {
-      const pruned = await pruneStaleFragments(db, Date.now() - VIDEO_RETENTION_MS);
-      // Audio frames have no recovery path yet (S5-X1): anything still here is a leak.
-      const cleared = await clearAudioBuffer(db);
-      return { pruned, cleared };
+      return await pruneStaleFragments(db, Date.now() - VIDEO_RETENTION_MS);
     } finally {
       db.close();
     }
   })
-  .then(({ pruned, cleared }) => {
+  .then((pruned) => {
     if (pruned > 0) console.info('offscreen: stale video fragments deleted', pruned);
-    if (cleared > 0) console.info('offscreen: stale audio frames deleted', cleared);
   })
   .catch((error: unknown) => logError('video prune failed', error));

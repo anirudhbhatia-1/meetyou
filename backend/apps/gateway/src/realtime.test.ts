@@ -260,6 +260,66 @@ describe('gateway failover (S2-04 "kill an instance")', () => {
   });
 });
 
+describe('gateway restart before a late replay', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('ends the meeting at its recorded audio, not when the replay reached a new instance', async () => {
+    const ended: Date[] = [];
+    const sink = {
+      segments: () => Promise.resolve(),
+      usage: () => Promise.resolve(),
+      videoPart: () => Promise.resolve(),
+      ended: (_target: unknown, endedAt: Date) => {
+        ended.push(endedAt);
+        return Promise.resolve();
+      },
+    };
+    const shared = {
+      store: new MemoryChunkStore(),
+      registry: new MemorySessionRegistry(),
+      tokens: new DevTokenIssuer(),
+      stt: null,
+      sink,
+      devEndpoints: true,
+    };
+    const hostA = await listen(createGateway(shared));
+    const startedAt = Date.now();
+    const { sessionId = '' } = await post(`http://${hostA}/v1/dev/sessions`);
+    const first = new Client(
+      hostA,
+      (await post(`http://${hostA}/v1/dev/sessions/${sessionId}/stream-token`)).streamToken ?? '',
+    );
+    await first.opened;
+    first.hello(sessionId);
+    await first.until((m) => m.some((x) => x.type === 'ready'));
+    first.send('them', 0, 49);
+    first.socket.send(JSON.stringify({ type: 'control', action: 'pause', at: 5_000 }));
+    await first.until(() => first.ack('them') === 49);
+    await gateways.shift()?.close();
+    await first.closed;
+
+    // The user recovers the rest of the audio 30 minutes later, served by a fresh instance.
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(Date.now() + 30 * 60_000);
+    const hostB = await listen(createGateway(shared));
+    const token = (await post(`http://${hostB}/v1/dev/sessions/${sessionId}/stream-token`))
+      .streamToken;
+    const second = new Client(hostB, token ?? '');
+    await second.opened;
+    second.hello(sessionId, { me: -1, them: 49 });
+    await second.until((m) => m.some((x) => x.type === 'ready'));
+    second.send('them', 50, 99);
+    second.socket.send(JSON.stringify({ type: 'control', action: 'end', at: 10_000 }));
+    expect(await second.closed).toBe(1000);
+
+    expect(ended).toHaveLength(1);
+    expect(ended[0]?.getTime()).toBeGreaterThanOrEqual(startedAt + 10_000);
+    expect(ended[0]?.getTime()).toBeLessThan(startedAt + 2 * 60_000);
+  });
+});
+
 describe('gateway fencing (S5-H1)', () => {
   it('a stale copy on a live instance is fenced and the next resume reads durable state', async () => {
     const store = new MemoryChunkStore();

@@ -551,14 +551,152 @@ describe('meeting.retranscribe', () => {
     await retranscribeTask({
       db: env.db,
       bucket,
-      stt: stt({ them: [{ startMs: 0, endMs: 4000, text, speaker: 0, words }], me: [] }),
+      stt: stt({
+        them: [{ startMs: 0, endMs: 4000, text, speaker: 0, words }],
+        me: [
+          { startMs: 5000, endMs: 8000, text: 'Main refund bug kal tak fix kar dunga', words: [] },
+          { startMs: 8800, endMs: 9100, text: 'Wait!', words: [] },
+        ],
+      }),
     }).handle({ workspaceId, meetingId }, helpers);
     const after = await state(meetingId);
     const remote = after.segments.filter((s) => s.lane === 'them');
     expect(remote.map((s) => s.text)).toEqual(['razor pay ka payment flow', 'mein do bug hain']);
     expect(new Set(remote.map((s) => s.speakerClusterId)).size).toBe(2);
+    expect(after.segments.filter((s) => s.lane === 'me').map((s) => s.text)).toEqual([
+      live[1]?.text,
+      'Wait!',
+    ]);
     expect(after.segments.find((s) => s.lane === 'me')?.id).toBe(live[1]?.id);
   });
+
+  it.each([false, true])(
+    'replaces only the recovered split when an unrelated turn changes = %s',
+    async (missingWord) => {
+      const bucket = new MemoryBucket();
+      const { meetingId, live } = await finished(bucket);
+      const first = live[0];
+      const self = live[1];
+      if (first === undefined || self === undefined) throw new Error('missing live fixture');
+      const other = {
+        startMs: 6_000,
+        endMs: 8_500,
+        text: 'We must not enable the payment flag until the review is fully complete',
+      };
+      const otherId = await addRemoteLine(live, { ...other, speakerClusterId: 'spk_2' });
+      await env.db.inWorkspace(workspaceId, async (tx) => {
+        const { summaryItemId } = await tx
+          .selectFrom('citations')
+          .select('summaryItemId')
+          .where('meetingId', '=', meetingId)
+          .limit(1)
+          .executeTakeFirstOrThrow();
+        await tx
+          .insertInto('citations')
+          .values({
+            id: `cit_${newUlid()}`,
+            workspaceId,
+            meetingId,
+            segmentId: otherId,
+            summaryItemId,
+          })
+          .execute();
+        await tx
+          .updateTable('meetingQuestions')
+          .set({ segmentIds: [first.id, otherId] })
+          .where('meetingId', '=', meetingId)
+          .execute();
+      });
+      const words = first.text.split(' ').map((text, i) => ({
+        text,
+        startMs: i * 440,
+        endMs: (i + 1) * 440,
+        speaker: i < 5 ? 0 : 1,
+      }));
+      const job = retranscribeTask({
+        db: env.db,
+        bucket,
+        stt: stt({
+          them: [
+            { startMs: 0, endMs: 4000, text: first.text, speaker: 0, words },
+            {
+              ...other,
+              text: missingWord ? other.text.replace(' not', '') : other.text,
+              words: [],
+            },
+            { startMs: 9_100, endMs: 9_400, text: 'Wait!', words: [] },
+          ],
+          me: [{ startMs: self.startMs, endMs: self.endMs, text: self.text, words: [] }],
+        }),
+      });
+
+      await job.handle({ workspaceId, meetingId }, helpers);
+      const after = await state(meetingId);
+      const remote = after.segments.filter((s) => s.lane === 'them');
+      expect(remote.map((s) => s.text)).toEqual([
+        'razor pay ka payment flow',
+        'mein do bug hain',
+        other.text,
+        ...(missingWord ? [] : ['Wait!']),
+      ]);
+      expect(remote[2]).toMatchObject({ id: otherId, source: 'live' });
+      expect(after.segments.find((s) => s.lane === 'me')?.id).toBe(self.id);
+      const splitId = remote[0]?.id;
+      expect(after.question.segmentIds).toEqual([splitId, otherId]);
+      expect(after.citations.map((citation) => citation.segmentId)).toEqual(
+        expect.arrayContaining([splitId, otherId, self.id]),
+      );
+      expect(after.citations).toHaveLength(3);
+
+      await job.handle({ workspaceId, meetingId }, helpers);
+      const retry = await state(meetingId);
+      expect(retry.segments).toEqual(after.segments);
+      expect(retry.citations).toEqual(after.citations);
+      expect(retry.question).toEqual(after.question);
+    },
+  );
+
+  it.each([8500, 3950, 3800])(
+    'adds a brief missing turn at %i ms without replacing live evidence',
+    async (startMs) => {
+      const bucket = new MemoryBucket();
+      const { meetingId, live } = await finished(bucket);
+      const before = await state(meetingId);
+      const job = retranscribeTask({
+        db: env.db,
+        bucket,
+        stt: stt({
+          them: [
+            {
+              startMs: 0,
+              endMs: 4000,
+              speaker: 0,
+              text: 'razor pay ka payment flow mein do bug hain',
+              words: [],
+            },
+            { startMs, endMs: startMs + 500, speaker: 1, text: 'No.', words: [] },
+          ],
+          me: [
+            {
+              startMs: 5000,
+              endMs: 8000,
+              text: 'Main refund bug kal tak fix kar dunga',
+              words: [],
+            },
+          ],
+        }),
+      });
+      await job.handle({ workspaceId, meetingId }, helpers);
+      await job.handle({ workspaceId, meetingId }, helpers);
+      const after = await state(meetingId);
+      expect(after.segments.filter((s) => s.text === 'No.')).toHaveLength(1);
+      expect(after.segments.filter((s) => s.source === 'live').map((s) => s.id)).toEqual(
+        live.map((s) => s.id),
+      );
+      expect(after.citations).toEqual(before.citations);
+      expect(after.question).toEqual(before.question);
+    },
+  );
 
   it('keeps the live segments when the words barely changed, but still names the speakers', async () => {
     const bucket = new MemoryBucket();
@@ -702,7 +840,6 @@ describe('meeting.retranscribe', () => {
 
   /** A second live `them` line in the same live cluster, as the gateway stores it. */
   async function addRemoteLine(
-    meetingId: string,
     live: Segment[],
     line: { startMs: number; endMs: number; text: string; speakerClusterId?: string },
   ): Promise<string> {
@@ -737,7 +874,7 @@ describe('meeting.retranscribe', () => {
     const bucket = new MemoryBucket();
     const { meetingId, live } = await finished(bucket);
     // Neha's marks cover the first line; the second runs past them and stays unnamed live.
-    await addRemoteLine(meetingId, live, {
+    await addRemoteLine(live, {
       startMs: 4_000,
       endMs: 7_000,
       text: 'aur checkout mein ek aur',
@@ -781,7 +918,7 @@ describe('meeting.retranscribe', () => {
     const bucket = new MemoryBucket();
     const { meetingId, live } = await finished(bucket);
     // No Meet mark reaches this line; the user names its speaker by hand.
-    const unmarked = await addRemoteLine(meetingId, live, {
+    const unmarked = await addRemoteLine(live, {
       startMs: 6_500,
       endMs: 9_000,
       text: 'theek hai main dekh leta',
@@ -848,24 +985,24 @@ describe('meeting.retranscribe', () => {
     // Five remote lines. Neha's marks cover 0–6 s. The third line carries a name the user typed
     // that her marks half-cover (so they contradict it); nothing in the batch result covers the
     // fourth.
-    const second = await addRemoteLine(meetingId, live, {
+    const second = await addRemoteLine(live, {
       startMs: 4_200,
       endMs: 5_200,
       text: 'dusra point yeh hai',
     });
-    const third = await addRemoteLine(meetingId, live, {
+    const third = await addRemoteLine(live, {
       startMs: 5_400,
       endMs: 6_600,
       text: 'main check karta hoon',
       speakerClusterId: 'spk_3',
     });
-    const fourth = await addRemoteLine(meetingId, live, {
+    const fourth = await addRemoteLine(live, {
       startMs: 6_800,
       endMs: 7_800,
       text: 'aur ek baat bhi',
       speakerClusterId: 'spk_4',
     });
-    const fifth = await addRemoteLine(meetingId, live, {
+    const fifth = await addRemoteLine(live, {
       startMs: 8_000,
       endMs: 9_500,
       text: 'theek hai phir milte',
@@ -946,23 +1083,42 @@ describe('meeting.retranscribe', () => {
     expect(jobs.rows).toHaveLength(1);
   });
 
-  it('adds a caption line the audio lost, only when switched on, once (ADR-0015)', async () => {
+  it('keeps distinct speakers and adds duplicate caption signals only once (ADR-0015)', async () => {
     const bucket = new MemoryBucket();
-    const { meetingId } = await finished(bucket);
-    await env.db.inWorkspace(workspaceId, (tx) =>
-      tx
+    const { meetingId, live } = await finished(bucket);
+    const words = 'refund wala bug bhi dekhna padega';
+    await env.db.inWorkspace(workspaceId, async (tx) => {
+      await tx
+        .insertInto('participants')
+        .values(
+          [
+            { displayName: 'Neha Kapoor', externalId: 'p_12345678' },
+            { displayName: 'Ravi', externalId: 'meet-ravi' },
+          ].map((person) => ({
+            id: `prt_${newUlid()}`,
+            workspaceId,
+            meetingId,
+            source: 'dom' as const,
+            ...person,
+          })),
+        )
+        .execute();
+      await tx
         .insertInto('captionSignals')
-        .values({
-          id: `cap_${newUlid()}`,
-          workspaceId,
-          meetingId,
-          externalId: 'meet-neha',
-          atMs: 2_000,
-          // Said over the remote line; the mixed track kept only the other voice.
-          text: 'refund wala bug bhi dekhna padega',
-        })
-        .execute(),
-    );
+        .values(
+          ['meet-neha', 'p_12345678', 'meet-ravi', 'unmatched-1', 'unmatched-2'].map(
+            (externalId) => ({
+              id: `cap_${newUlid()}`,
+              workspaceId,
+              meetingId,
+              externalId,
+              atMs: 2_000,
+              text: words,
+            }),
+          ),
+        )
+        .execute();
+    });
     const same = {
       them: [
         {
@@ -986,18 +1142,125 @@ describe('meeting.retranscribe', () => {
 
     const job = retranscribeTask({ db: env.db, bucket, stt: stt(same), captionCompleteness: true });
     await job.handle({ workspaceId, meetingId }, helpers);
-    expect(await remoteNames(meetingId)).toContainEqual([
-      'caption',
-      'refund wala bug bhi dekhna padega',
-      'Neha Kapoor',
-    ]);
+    const added = await captionRows();
+    expect(added).toHaveLength(4);
+    expect(await remoteNames(meetingId)).toEqual(
+      expect.arrayContaining([
+        ['caption', words, 'Neha Kapoor'],
+        ['caption', words, 'Ravi'],
+      ]),
+    );
+    const captionIds = added.map((seg) => seg.id);
+    const segmentIds = [live[0]?.id ?? '', ...captionIds];
+    await env.db.inWorkspace(workspaceId, async (tx) => {
+      await tx
+        .updateTable('meetingQuestions')
+        .set({ segmentIds })
+        .where('meetingId', '=', meetingId)
+        .execute();
+      const { summaryItemId } = await tx
+        .selectFrom('citations')
+        .select('summaryItemId')
+        .where('meetingId', '=', meetingId)
+        .executeTakeFirstOrThrow();
+      await tx
+        .insertInto('citations')
+        .values(
+          added.map((seg) => ({
+            id: `cit_${newUlid()}`,
+            workspaceId,
+            meetingId,
+            segmentId: seg.id,
+            summaryItemId,
+          })),
+        )
+        .execute();
+    });
     await job.handle({ workspaceId, meetingId }, helpers);
-    expect(await captionRows()).toHaveLength(1);
+    const after = await state(meetingId);
+    expect((await captionRows()).map((seg) => seg.id).sort()).toEqual([...captionIds].sort());
+    expect(after.question.segmentIds).toEqual(segmentIds);
+    expect(after.citations.map((citation) => citation.segmentId)).toEqual(
+      expect.arrayContaining(segmentIds),
+    );
     const jobs = await env.pool.query(`select 1 from graphile_worker.jobs where key = $1`, [
       `meeting.summarize:${meetingId}:batch`,
     ]);
     expect(jobs.rows).toHaveLength(1);
+
+    const extra = {
+      startMs: 8_000,
+      endMs: 9_000,
+      text: 'Teesra refund bhi check karna hai',
+      words: [],
+    };
+    for (const captionCompleteness of [false, true]) {
+      const addition = captionCompleteness
+        ? { ...extra, startMs: 9_000, endMs: 10_000, text: 'Uska naya receipt milega' }
+        : extra;
+      await retranscribeTask({
+        db: env.db,
+        bucket,
+        stt: stt({ ...same, me: [...same.me, ...(captionCompleteness ? [extra] : []), addition] }),
+        captionCompleteness,
+      }).handle({ workspaceId, meetingId }, helpers);
+      const material = await state(meetingId);
+      expect(material.segments).toContainEqual(
+        expect.objectContaining({ source: 'batch', text: addition.text }),
+      );
+      expect((await captionRows()).map((seg) => seg.id).sort()).toEqual([...captionIds].sort());
+      expect(material.question.segmentIds).toEqual(expect.arrayContaining(captionIds));
+      expect(material.citations.map((c) => c.segmentId)).toEqual(
+        expect.arrayContaining(captionIds),
+      );
+    }
   });
+
+  it.each([false, true])(
+    'requires audio-derived speech before adding captions (has mic speech: %s)',
+    async (hasMicSpeech) => {
+      const bucket = new MemoryBucket();
+      const { meetingId } = await finished(bucket);
+      await env.db.inWorkspace(workspaceId, async (tx) => {
+        await tx
+          .updateTable('transcriptSegments')
+          .set({ text: '…', rawText: '…' })
+          .where('meetingId', '=', meetingId)
+          .where('lane', '=', 'them')
+          .execute();
+        if (!hasMicSpeech) {
+          await tx
+            .updateTable('transcriptSegments')
+            .set({ flags: ['echo'] })
+            .where('meetingId', '=', meetingId)
+            .where('lane', '=', 'me')
+            .execute();
+        }
+        await tx
+          .insertInto('captionSignals')
+          .values({
+            id: `cap_${newUlid()}`,
+            workspaceId,
+            meetingId,
+            externalId: 'meet-neha',
+            atMs: 2_000,
+            text: 'refund wala bug bhi dekhna padega',
+          })
+          .execute();
+      });
+      const job = retranscribeTask({
+        db: env.db,
+        bucket,
+        stt: stt({ them: [], me: [sameMe] }),
+        captionCompleteness: true,
+      });
+      await job.handle({ workspaceId, meetingId }, helpers);
+      const after = await state(meetingId);
+      expect(after.segments.filter((seg) => seg.source === 'caption')).toHaveLength(
+        hasMicSpeech ? 1 : 0,
+      );
+    },
+  );
 
   it('a repeated job keeps an earlier split and a later rename as they are', async () => {
     const bucket = new MemoryBucket();

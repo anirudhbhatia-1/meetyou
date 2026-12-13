@@ -1,3 +1,4 @@
+import { formatClock } from '../format.ts';
 import type { CaptureError, CaptureState } from '../background/capture-state.ts';
 import type { StreamLink, VideoQuality, VideoStatus } from '../messages.ts';
 
@@ -121,10 +122,17 @@ export const ERROR_TEXT: Record<CaptureError, string> = {
   tab_capture_failed: "We couldn't record the Meet tab's sound.",
   audio_context_failed: 'Something went wrong and recording stopped.',
   offscreen_failed: 'Something went wrong and recording stopped.',
-  capture_lost: 'Something went wrong and recording stopped. Your audio so far is safe.',
+  capture_lost: 'Something went wrong and recording stopped.',
   signed_out: 'Sign in again to keep your notes.',
   server_unreachable: "We couldn't reach Zeno. Check your connection and try again.",
 };
+
+export function captureErrorText(state: CaptureState): string {
+  if (state.stoppedAfterMs !== null) {
+    return `Something went wrong and recording stopped at ${formatClock(state.stoppedAfterMs)}.`;
+  }
+  return ERROR_TEXT[state.error ?? 'offscreen_failed'];
+}
 
 /** Upload progress for "Uploading video — N%" (§8.7); null when nothing is waiting. */
 export function uploadPercent(pending: number, uploaded: number): number | null {

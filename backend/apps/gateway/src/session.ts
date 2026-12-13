@@ -54,6 +54,11 @@ export const NO_MARKS_MIN_SEGMENTS = 20;
 export const NO_PARTICIPANTS_MIN_SEGMENTS = 5;
 /** Remote audio length after which a call with no `me` audio at all is logged. */
 export const LANE_MISSING_AFTER_MS = 60_000;
+/**
+ * A meeting ends at most this long after its recorded audio: a Stop's own delay stays inside it,
+ * while audio replayed long after an interruption does not stretch the meeting to the replay.
+ */
+export const END_AFTER_AUDIO_MS = 30_000;
 
 type SttHealth = 'ok' | 'degraded' | 'down';
 
@@ -149,6 +154,10 @@ export class StreamSession {
   #fenced = false;
   readonly #owns: () => Promise<boolean>;
   readonly #lastFrameAt: Record<Lane, number> = { me: 0, them: 0 };
+  /** Latest end of received audio in session ms; -1 before the first frame on this copy. */
+  #audioEndMs = -1;
+  /** Earliest wall time session ms 0 can have had: frames arrive only after they were recorded. */
+  #audioOriginAt = Number.POSITIVE_INFINITY;
 
   constructor(options: {
     sessionId: string;
@@ -177,10 +186,13 @@ export class StreamSession {
     epoch?: number;
     /** Whether this instance still holds the session; checked before ending it. */
     owns?: () => Promise<boolean>;
+    /** When the session was registered (epoch ms): bounds the end after a takeover or restart. */
+    createdAt?: number;
   }) {
     this.sessionId = options.sessionId;
     this.epoch = options.epoch ?? 0;
     this.#owns = options.owns ?? (() => Promise.resolve(true));
+    this.#audioOriginAt = options.createdAt ?? Number.POSITIVE_INFINITY;
     this.#onEnded = options.onEnded;
     this.workspaceId = options.workspaceId;
     this.meetingId = options.meetingId ?? options.sessionId;
@@ -406,6 +418,9 @@ export class StreamSession {
     this.#meter.frame(frame.lane);
     this.#streamed = true;
     this.#lastFrameAt[frame.lane] = Date.now();
+    const frameEndMs = frame.captureMs + durationMs;
+    this.#audioEndMs = Math.max(this.#audioEndMs, frameEndMs);
+    this.#audioOriginAt = Math.min(this.#audioOriginAt, Date.now() - frameEndMs);
 
     if (frame.seq > this.#sttUpTo[frame.lane]) {
       this.#sttUpTo[frame.lane] = frame.seq;
@@ -497,7 +512,7 @@ export class StreamSession {
           // Nothing arrives while paused, so flush now and let the client prune its buffer.
           await Promise.all(LANES.map((l) => this.#writeChunk(l, true)));
         } else if (parsed.action === 'end') {
-          await this.#end(socket);
+          await this.#end(socket, parsed.at);
         }
         log('stream.control', { sessionId: this.sessionId, action: parsed.action, at: parsed.at });
         break;
@@ -586,7 +601,18 @@ export class StreamSession {
     for (const lane of ['me', 'them'] as const) this.#laneStt[lane].stream?.updateKeyterms?.(terms);
   }
 
-  async #end(socket: WebSocket): Promise<void> {
+  /**
+   * The meeting's end time: now, but no later than the recorded audio (or the client's `end` time,
+   * which covers a Stop while paused) plus a margin. Without frames on this copy it stays now.
+   */
+  #endedAt(at: number): Date {
+    const now = Date.now();
+    if (this.#audioEndMs < 0 || !Number.isFinite(this.#audioOriginAt)) return new Date(now);
+    const audioEnd = this.#audioOriginAt + Math.max(this.#audioEndMs, at) + END_AFTER_AUDIO_MS;
+    return new Date(Math.min(now, audioEnd));
+  }
+
+  async #end(socket: WebSocket, at: number): Promise<void> {
     // Two quick `control end` frames must not run this twice (double summarize enqueue).
     if (this.#ending) return;
     this.#ending = true;
@@ -609,7 +635,8 @@ export class StreamSession {
     }
     await this.#closeStt();
     const usage = await this.#saveUsage();
-    this.#toSink('ended', (target) => this.#sink.ended(target, new Date()));
+    const endedAt = this.#endedAt(at);
+    this.#toSink('ended', (target) => this.#sink.ended(target, endedAt));
     await this.#sinkWrites;
     log('stream.ended', {
       sessionId: this.sessionId,

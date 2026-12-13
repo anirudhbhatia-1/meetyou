@@ -24,6 +24,12 @@ type SpeechRange = Pick<TimedSegment, 'startMs' | 'endMs'> & {
 /** Allow for STT timestamp drift while requiring most of each spoken segment to survive. */
 const MIN_SPEECH_COVERAGE = 0.8;
 
+const wordCount = (text: string) => words([text]).length;
+
+function enoughWords(previous: number, next: number): boolean {
+  return next > 0 && (previous < 8 || next * 2 >= previous);
+}
+
 /**
  * The whole-lane veto of `0495802`: a result with no words, or with under half of a substantial
  * lane's words, is a partial transcription. A correction can merge words or drop fillers, so only
@@ -33,10 +39,58 @@ export function keepsMostWords(
   previous: readonly Pick<SpeechRange, 'text'>[],
   next: readonly Pick<SpeechRange, 'text'>[],
 ): boolean {
-  const previousWordCount = words(previous.map((s) => s.text)).length;
-  const nextWordCount = words(next.map((s) => s.text)).length;
-  if (nextWordCount === 0) return false;
-  return !(previousWordCount >= 8 && nextWordCount * 2 < previousWordCount);
+  return enoughWords(
+    words(previous.map((s) => s.text)).length,
+    words(next.map((s) => s.text)).length,
+  );
+}
+
+type CountedRange = TimeRange & { wordCount: number };
+type CoverageRange = CountedRange & { words?: readonly CountedRange[] | undefined };
+
+function prepareCoverage<T extends SpeechRange>(lines: readonly T[]) {
+  return lines
+    .map((line) => ({
+      line,
+      startMs: line.startMs,
+      endMs: line.endMs,
+      wordCount: wordCount(line.text),
+      words: line.words?.map((word) => ({
+        startMs: word.startMs,
+        endMs: word.endMs,
+        wordCount: wordCount(word.text),
+      })),
+    }))
+    .sort((a, b) => a.startMs - b.startMs);
+}
+
+function coversLine(old: CountedRange, ranges: readonly CoverageRange[]): boolean {
+  const duration = old.endMs - old.startMs;
+  if (duration === 0) {
+    return ranges.some((range) => range.startMs <= old.startMs && range.endMs >= old.startMs);
+  }
+  let overlappingWords = 0;
+  let coveredMs = 0;
+  let coveredThrough = old.startMs;
+  for (const range of ranges) {
+    if (range.startMs >= old.endMs) break;
+    if (range.endMs <= old.startMs) continue;
+    overlappingWords += range.words?.length
+      ? range.words.reduce(
+          (count, word) =>
+            count + (word.endMs > old.startMs && word.startMs < old.endMs ? word.wordCount : 0),
+          0,
+        )
+      : range.wordCount;
+    const start = Math.max(coveredThrough, range.startMs);
+    const end = Math.min(old.endMs, range.endMs);
+    if (start >= end) continue;
+    coveredMs += end - start;
+    coveredThrough = end;
+  }
+  return (
+    coveredMs >= duration * MIN_SPEECH_COVERAGE && enoughWords(old.wordCount, overlappingWords)
+  );
 }
 
 export function coversSpeech(
@@ -45,44 +99,8 @@ export function coversSpeech(
 ): boolean {
   if (!keepsMostWords(previous, next)) return false;
 
-  const ranges = next
-    .map((s) => ({ ...s, wordCount: words([s.text]).length }))
-    .sort((a, b) => a.startMs - b.startMs);
-  return previous.every((old) => {
-    const duration = old.endMs - old.startMs;
-    if (duration === 0) {
-      return ranges.some((range) => range.startMs <= old.startMs && range.endMs >= old.startMs);
-    }
-    let overlappingWords = 0;
-    let coveredMs = 0;
-    let coveredThrough = old.startMs;
-    for (const range of ranges) {
-      if (range.startMs >= old.endMs) break;
-      if (range.endMs > old.startMs) {
-        overlappingWords += range.words?.length
-          ? range.words.reduce((count, word) => {
-              return (
-                count +
-                (word.endMs > old.startMs && word.startMs < old.endMs
-                  ? words([word.text]).length
-                  : 0)
-              );
-            }, 0)
-          : range.wordCount;
-      }
-      const start = Math.max(coveredThrough, range.startMs);
-      const end = Math.min(old.endMs, range.endMs);
-      if (start >= end) continue;
-      coveredMs += end - start;
-      coveredThrough = end;
-    }
-    const previousWords = words([old.text]).length;
-    return (
-      coveredMs >= duration * MIN_SPEECH_COVERAGE &&
-      overlappingWords > 0 &&
-      (previousWords < 8 || overlappingWords * 2 >= previousWords)
-    );
-  });
+  const ranges = prepareCoverage(next);
+  return previous.every((old) => coversLine({ ...old, wordCount: wordCount(old.text) }, ranges));
 }
 
 /**
@@ -139,26 +157,42 @@ const SIGNAL_LEAD_MS = 500;
  */
 const TURN_HOLD_MS = 4_000;
 
-export function speakerTurns(
-  signals: readonly SpeakerSignal[],
-): { externalId: string; startMs: number; endMs: number }[] {
-  const sorted = [...signals].sort((a, b) => a.atMs - b.atMs);
-  return sorted.map((s) => {
-    const startMs = s.atMs - SIGNAL_LEAD_MS;
-    const again = sorted.find((n) => n.externalId === s.externalId && n.atMs > s.atMs);
-    // Marked again soon: still talking, even if someone else was marked meanwhile (overlap).
-    if (again !== undefined && again.atMs - s.atMs <= TURN_HOLD_MS) {
-      return { externalId: s.externalId, startMs, endMs: again.atMs - SIGNAL_LEAD_MS };
+export function speakerTurns(signals: readonly SpeakerSignal[]): SpeakerTurn[] {
+  const newestFirst = [...signals].sort((a, b) => a.atMs - b.atMs).reverse();
+  const turns: SpeakerTurn[] = [];
+  const group: SpeakerSignal[] = [];
+  const nextByPerson = new Map<string, number>();
+  let nextSignal: SpeakerSignal | undefined;
+  let nextDifferentMs = Infinity;
+
+  const finishGroup = () => {
+    // All marks at this instant must see only strictly later marks, even duplicates.
+    for (const { externalId, atMs } of group) {
+      const againMs = nextByPerson.get(externalId) ?? Infinity;
+      const otherMs = externalId === nextSignal?.externalId ? nextDifferentMs : nextSignal?.atMs;
+      const endMs =
+        againMs - atMs <= TURN_HOLD_MS
+          ? againMs - SIGNAL_LEAD_MS // This speaker kept talking, possibly over another person.
+          : Math.min((otherMs ?? Infinity) - SIGNAL_LEAD_MS, atMs + TURN_HOLD_MS);
+      turns.push({ externalId, startMs: atMs - SIGNAL_LEAD_MS, endMs });
     }
-    // The last mark of a turn: it ends when someone else is marked. Signals at the same instant
-    // (two people at once) share the turn; neither ends the other's.
-    const other = sorted.find((n) => n.externalId !== s.externalId && n.atMs > s.atMs);
-    return {
-      externalId: s.externalId,
-      startMs,
-      endMs: Math.min((other?.atMs ?? Infinity) - SIGNAL_LEAD_MS, s.atMs + TURN_HOLD_MS),
-    };
-  });
+    // The nearest two distinct speakers suffice to find the next mark from anybody else.
+    for (const signal of group) {
+      if (signal.externalId !== nextSignal?.externalId) {
+        nextDifferentMs = nextSignal?.atMs ?? Infinity;
+      }
+      nextSignal = signal;
+      nextByPerson.set(signal.externalId, signal.atMs);
+    }
+    group.length = 0;
+  };
+
+  for (const signal of newestFirst) {
+    if (group[0] !== undefined && group[0].atMs !== signal.atMs) finishGroup();
+    group.push(signal);
+  }
+  finishGroup();
+  return turns.reverse();
 }
 
 type TimeRange = Pick<TimedSegment, 'startMs' | 'endMs'>;
@@ -216,11 +250,6 @@ export function lineEvidence(
     : 'sparse';
 }
 
-/** Everyone marked during a line. */
-function markedPeople(line: TimeRange, turns: readonly SpeakerTurn[]): Set<string> {
-  return new Set(turns.filter((turn) => overlap(line, turn) > 0).map((turn) => turn.externalId));
-}
-
 /** Measures union coverage so overlapping or duplicate evidence cannot inflate support. */
 function coveredDuration(target: TimeRange, ranges: readonly TimeRange[]): number {
   let coveredMs = 0;
@@ -250,11 +279,15 @@ export function splitAtSpeakerChanges(
   const parts: { from: number; to: number; person: string }[] = [];
   let previous: TimeRange | undefined;
   for (const [i, word] of words.entries()) {
-    if (word.startMs >= word.endMs) return undefined;
+    if (
+      word.startMs >= word.endMs ||
+      (previous !== undefined && (word.startMs < previous.startMs || word.endMs < previous.endMs))
+    ) {
+      return undefined;
+    }
     const evidence = lineEvidence(word, turns);
     if (typeof evidence !== 'object') return undefined;
     const last = parts.at(-1);
-    if (previous !== undefined && word.startMs < previous.startMs) return undefined;
     if (last?.person === evidence.person) {
       last.to = i + 1;
     } else {
@@ -296,6 +329,10 @@ export function carryNames(
 /** A batch line may overlap a kept live line by this much (timestamp drift) and still be stored. */
 const KEEP_OVERLAP_TOLERANCE_MS = 250;
 
+export function overlapsBeyondDrift(old: TimeRange, line: TimeRange): boolean {
+  return overlap(old, line) > Math.min(KEEP_OVERLAP_TOLERANCE_MS, (line.endMs - line.startMs) / 2);
+}
+
 export interface RemoteLiveLine extends TimeRange {
   id: string;
   text: string;
@@ -324,7 +361,7 @@ export interface RemotePlan<B> {
  * step 3). One cross-talk line the batch model heard worse used to keep the whole live lane for
  * everyone. Now a live line is kept, and the batch lines over it are dropped, when:
  * - the batch lines do not cover its speech (`coversSpeech`);
- * - one batch line spans whole live lines of two known live voices (it would merge two people);
+ * - one batch line covers most of the speech from two known live voices (it would merge them);
  * - it carries a name today's marks do not explain (possibly the user's) that cannot move to the
  *   batch lines and back, or that a current mark contradicts.
  * Dropping batch lines can uncover a neighbour, so coverage is checked again until nothing
@@ -336,23 +373,28 @@ export function planRemoteReplacement<B extends RemoteBatchLine>(
   turns: readonly SpeakerTurn[],
   selfIds: ReadonlySet<string>,
 ): RemotePlan<B> | null {
-  const spoken = live.filter((line) => hasSpeech(line.text));
+  const spoken = live
+    .map((line) => ({ ...line, wordCount: wordCount(line.text) }))
+    .filter((line) => line.wordCount > 0);
   if (!keepsMostWords(spoken, batch)) return null;
   const keep = new Map<string, 'coverage' | 'voices' | 'names'>();
   const mark = (id: string, reason: 'coverage' | 'voices' | 'names') => {
     if (!keep.has(id)) keep.set(id, reason);
   };
 
+  const merged = new Set<string>();
   for (const candidate of batch) {
-    const inside = live.filter(
+    const inside = spoken.filter(
       (old) =>
         old.providerLabel !== null &&
         old.endMs > old.startMs &&
-        old.startMs >= candidate.startMs &&
-        old.endMs <= candidate.endMs,
+        overlap(old, candidate) >= (old.endMs - old.startMs) * MIN_SPEECH_COVERAGE,
     );
     const voices = new Set(inside.map((old) => old.providerLabel?.split('~')[0]));
-    if (voices.size > 1) for (const old of inside) mark(old.id, 'voices');
+    if (voices.size > 1) {
+      merged.add(candidate.id);
+      for (const old of inside) mark(old.id, 'voices');
+    }
   }
 
   const carried = carryNames(
@@ -392,24 +434,24 @@ export function planRemoteReplacement<B extends RemoteBatchLine>(
   const freshFor = (): B[] => {
     const kept = [...keep.keys()].map((id) => byId.get(id)).filter((line) => line !== undefined);
     return batch.filter(
-      (line) =>
-        !kept.some(
-          (old) =>
-            overlap(old, line) >
-            Math.min(KEEP_OVERLAP_TOLERANCE_MS, (line.endMs - line.startMs) / 2),
-        ),
+      (line) => !merged.has(line.id) && !kept.some((old) => overlapsBeyondDrift(old, line)),
     );
   };
+  const coverage = prepareCoverage(batch);
+  let fresh = freshFor();
   for (let changed = true; changed;) {
     changed = false;
-    const fresh = freshFor();
+    const freshIds = new Set(fresh.map((line) => line.id));
+    const ranges = coverage.filter((range) => freshIds.has(range.line.id));
+    const totalWords = ranges.reduce((count, range) => count + range.wordCount, 0);
     for (const line of spoken) {
-      if (keep.has(line.id) || coversSpeech([line], fresh)) continue;
+      if (keep.has(line.id)) continue;
+      if (enoughWords(line.wordCount, totalWords) && coversLine(line, ranges)) continue;
       mark(line.id, 'coverage');
       changed = true;
     }
+    if (changed) fresh = freshFor();
   }
-  const fresh = freshFor();
 
   const reasons = { coverage: 0, voices: 0, names: 0 };
   for (const reason of keep.values()) reasons[reason] += 1;
@@ -418,7 +460,6 @@ export function planRemoteReplacement<B extends RemoteBatchLine>(
 
 const VOICE_MIN_NAMED_MS = 3_000;
 const VOICE_MIN_NAMED_LINES = 2;
-const VOICE_SHARE = 0.9;
 /** A learned voice names only unmarked lines shorter than this (interjections). */
 const MIN_LEARNED_LINE_MS = 2_500;
 
@@ -435,14 +476,15 @@ export interface SpeakerLine extends TimeRange {
 /**
  * FR-SPK-03: names follow direct timed evidence. A trusted batch voice can name an unmarked line
  * after independently supported lines establish the speaker. Preserved and carried assignments
- * never contribute to the voice model. All voice comparisons are within this meeting (FR-SPK-06).
+ * never contribute to the voice model. Mixed marks cannot resolve an otherwise unnamed voice:
+ * the recognizer may have split a speaker across clusters. All voice comparisons are within
+ * this meeting (FR-SPK-06).
  */
 export function attributeLines(
   lines: readonly SpeakerLine[],
-  signals: readonly SpeakerSignal[],
+  turns: readonly SpeakerTurn[],
   trustVoice: (voice: string) => boolean = () => false,
 ): Map<string, string> {
-  const turns = speakerTurns(signals);
   const evaluated = lines.map((line) => ({
     line,
     evidence: lineEvidence(line, turns, { allowLateStart: true }),
@@ -473,56 +515,13 @@ export function attributeLines(
   }
   const voiceOf = new Map<string, string>();
   for (const [voice, votes] of named) {
-    const total = [...votes.ms.values()].reduce((a, b) => a + b, 0);
-    const dominant = [...votes.ms].find(([, ms]) => ms >= VOICE_SHARE * total);
-    if (
-      !contested.has(voice) &&
-      votes.ms.size === 1 &&
-      dominant !== undefined &&
-      votes.lines >= VOICE_MIN_NAMED_LINES &&
-      total >= VOICE_MIN_NAMED_MS
-    ) {
-      voiceOf.set(voice, dominant[0]);
-    }
-  }
-
-  // A voice whose lines always have the same people marked together (two tiles lit at once: a
-  // shared room, or one of them with a noisy microphone) cannot be named from marks alone. If all
-  // but one of those people already have a voice of their own, this voice is the remaining
-  // person's (staging 2026-12-10: one person's lines were never named for this reason).
-  const settled = new Set(voiceOf.values());
-  const byElimination = new Map<string, string>();
-  const voices = new Map<string, typeof evaluated>();
-  for (const entry of evaluated) {
-    const voice = entry.line.voice;
-    if (voice === undefined || !trustVoice(voice) || voiceOf.has(voice)) continue;
-    voices.set(voice, [...(voices.get(voice) ?? []), entry]);
-  }
-  for (const [voice, entries] of voices) {
-    const marked = entries.filter(({ evidence }) => evidence !== 'none');
-    // Every marked line must be a tie, long enough in total to be more than one stray mark.
-    if (marked.length < VOICE_MIN_NAMED_LINES) continue;
-    if (marked.some(({ evidence, line }) => evidence !== 'mixed' || line.known !== undefined)) {
+    if (contested.has(voice) || votes.ms.size !== 1 || votes.lines < VOICE_MIN_NAMED_LINES) {
       continue;
     }
-    const totalMs = marked.reduce((ms, { line }) => ms + line.endMs - line.startMs, 0);
-    if (totalMs < VOICE_MIN_NAMED_MS) continue;
-    let common: Set<string> | undefined;
-    for (const { line } of marked) {
-      const people = markedPeople(line, turns);
-      common = common === undefined ? people : new Set([...common].filter((p) => people.has(p)));
-    }
-    const open = [...(common ?? [])].filter((p) => !settled.has(p));
-    const [only] = open;
-    // Exactly one person without a voice of their own, and at least one other who has one.
-    if (only !== undefined && open.length === 1 && (common?.size ?? 0) > 1) {
-      byElimination.set(voice, only);
-    }
-  }
-  // Two voices pointing at the same person by elimination prove nothing: drop both.
-  const eliminated = [...byElimination.values()];
-  for (const [voice, person] of byElimination) {
-    if (eliminated.filter((p) => p === person).length > 1) byElimination.delete(voice);
+    const support = votes.ms.entries().next();
+    if (support.done) continue;
+    const [person, coveredMs] = support.value;
+    if (coveredMs >= VOICE_MIN_NAMED_MS) voiceOf.set(voice, person);
   }
 
   const result = new Map<string, string>();
@@ -530,9 +529,6 @@ export function attributeLines(
     const learned = line.voice === undefined ? undefined : voiceOf.get(line.voice);
     let person = line.known;
     if (person === undefined && typeof evidence === 'object') person = evidence.person;
-    if (person === undefined && evidence === 'mixed' && line.voice !== undefined) {
-      person = byElimination.get(line.voice);
-    }
     if (person === undefined && evidence === 'none') {
       // A long unmarked turn is more likely someone off screen than the voice's interjection.
       const short = line.endMs - line.startMs < MIN_LEARNED_LINE_MS;
