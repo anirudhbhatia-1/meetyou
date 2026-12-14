@@ -18,7 +18,13 @@ import {
 } from '../settings.ts';
 import { AccountLine, SignInCard, useAccount } from './Account.tsx';
 import { send, sendStart, useLocalSetting } from './hooks.ts';
-import { captureErrorText, ERROR_TEXT, formatClock, uploadPercent } from './panel-model.ts';
+import {
+  captureErrorText,
+  ERROR_TEXT,
+  formatClock,
+  showLocalOnlyBanner,
+  uploadPercent,
+} from './panel-model.ts';
 import { RecordingVideo } from './RecordingVideo.tsx';
 
 /**
@@ -437,10 +443,12 @@ function UploadRow({
 /**
  * A build without `MINUTES_GATEWAY_URL` records on this computer only: no live transcript, no
  * upload. Said plainly so a local-only build is never mistaken for a broken one.
- * TODO(S5-01): alpha builds always stream; this goes with the developer build.
+ * Alpha builds (`ALPHA_BUILD`, S5-01) always stream and omit this banner.
  */
 export function LocalOnlyBanner() {
-  if (GATEWAY_URL !== '' || API_URL !== '') return null;
+  if (process.env.ZENO_ALPHA === '1' || !showLocalOnlyBanner(false, GATEWAY_URL, API_URL)) {
+    return null;
+  }
   return (
     <Banner tone="warning">
       Live transcript is off in this build: audio and video stay on this computer. Build with{' '}

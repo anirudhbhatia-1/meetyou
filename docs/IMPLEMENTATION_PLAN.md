@@ -311,7 +311,7 @@ checklist passes · no mocks in the production build.
 
 | ID | Task and approach | Owner | Depends on | Done when |
 |---|---|---|---|---|
-| S5-01 | **Alpha distribution:** signed unpacked build or trusted-tester listing; update channel | Gaurav | S4-14 | Both machines on the alpha build |
+| S5-01 | **Alpha distribution:** signed unpacked build or trusted-tester listing; update channel **2026-12-14 (Gaurav): alpha build gate (`process.env.ZENO_ALPHA`, strips `DevView`, `LocalOnlyBanner`, and `.map` files), zero-dep packager (`extension/scripts/package-alpha.mjs` → `zeno-alpha-v<version>.zip`), CI 14-day artifact upload, and install/Trusted Testers runbook in `STAGING_SETUP.md` §A.8. Install check on both machines pending.** | Gaurav | S4-14 | Both machines on the alpha build |
 | S5-02 | **Failure drills:** network drop, gateway instance kill, STT provider outage simulation, LLM outage, browser crash recovery | Anirudh | S4-08 | Each drill ends with no data loss and correct UI state |
 | S5-03 | **Capture, pipeline, and quality fixes** from dogfooding; quality metrics review against PRD §11.3 | Anirudh | S5-01 | P0 issues in owned areas closed |
 | S5-04 | **Endpoint fixes** from dogfooding (UI fixes and usability notes: Anirudh, since 2026-11-05) | Gaurav | S5-01 | P0 issues in owned areas closed |

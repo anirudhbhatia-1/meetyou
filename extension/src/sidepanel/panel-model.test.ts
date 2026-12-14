@@ -12,6 +12,8 @@ import {
   headerFor,
   micProblem,
   nextSilentSince,
+  showDeveloperTools,
+  showLocalOnlyBanner,
   uploadPercent,
   videoLineFor,
   viewFor,
@@ -97,5 +99,15 @@ describe('side panel model (DESIGN §8.5–§8.7, §9)', () => {
     expect(nextSilentSince(1000, -20, -30, 6000)).toBeNull();
     // No mic lane at all: never "silent while the mic has signal".
     expect(nextSilentSince(null, null, -70, 1000)).toBeNull();
+  });
+
+  it('hides developer tools and local-only banner in alpha builds (S5-01)', () => {
+    expect(showDeveloperTools(false)).toBe(true);
+    expect(showDeveloperTools(true)).toBe(false);
+
+    expect(showLocalOnlyBanner(false, '', '')).toBe(true);
+    expect(showLocalOnlyBanner(false, 'http://127.0.0.1:8787', '')).toBe(false);
+    expect(showLocalOnlyBanner(false, '', 'https://api.example.com')).toBe(false);
+    expect(showLocalOnlyBanner(true, '', '')).toBe(false);
   });
 });

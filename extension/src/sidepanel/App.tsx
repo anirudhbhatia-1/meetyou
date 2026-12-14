@@ -24,7 +24,7 @@ import {
   usePanelTabId,
 } from './hooks.ts';
 import { LiveView, type LiveTab } from './LiveView.tsx';
-import { formatClock, headerFor, viewFor } from './panel-model.ts';
+import { formatClock, headerFor, showDeveloperTools, viewFor } from './panel-model.ts';
 import { RecoveryBanner } from './RecoveryBanner.tsx';
 import {
   ErrorView,
@@ -53,6 +53,9 @@ export function App() {
   );
   const [tab, setTab] = useState<LiveTab>('transcript');
   const [showDev, setShowDev] = useState(false);
+  // Compare `process.env.ZENO_ALPHA` directly so esbuild tree-shakes `DevView` from alpha zips.
+  const devEnabled = showDeveloperTools(process.env.ZENO_ALPHA === '1');
+  const devActive = process.env.ZENO_ALPHA !== '1' && devEnabled && showDev;
   const view = viewFor(state);
   // Side panels are per tab: this one may belong to a Meet tab other than the recorded one.
   const elsewhere =
@@ -64,13 +67,13 @@ export function App() {
     <div className="panel">
       <PanelHeader
         state={state}
-        tab={view === 'live' && !showDev && !elsewhere ? tab : null}
+        tab={view === 'live' && !devActive && !elsewhere ? tab : null}
         noteCount={notes.notes.length}
         onTab={setTab}
         onDeveloper={() => setShowDev((on) => !on)}
-        devOpen={showDev}
+        devOpen={devActive}
       />
-      {showDev ? (
+      {process.env.ZENO_ALPHA !== '1' && devActive ? (
         <DevView state={state} meet={meet} onClose={() => setShowDev(false)} />
       ) : (
         <>
@@ -204,10 +207,14 @@ function OverflowMenu({
       label: theme === 'dark' ? 'Light theme' : 'Dark theme',
       onSelect: () => setTheme(theme === 'dark' ? 'light' : 'dark'),
     },
-    {
-      label: devOpen ? 'Hide developer details' : 'Developer details',
-      onSelect: onDeveloper,
-    },
+    ...(process.env.ZENO_ALPHA === '1'
+      ? []
+      : [
+          {
+            label: devOpen ? 'Hide developer details' : 'Developer details',
+            onSelect: onDeveloper,
+          },
+        ]),
     ...(live
       ? [
           {

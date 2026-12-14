@@ -99,9 +99,18 @@ From then on every green CI run on `main` deploys (build → migrate → worker,
 → smoke). Terraform ignores image changes, so `apply` never rolls an app back.
 
 ### A.8 Extension
-`build:staging` in `extension/package.json` carries the API and web URLs and the client ID.
-`pnpm --filter ./extension run build:staging`, then zip `extension/dist` for testers
-(`meetyou-extension-staging.zip`, gitignored).
+`build:staging` in `extension/package.json` uses the staging API/web URLs and OAuth client ID.
+For internal alpha testers (`S5-01`), build a clean `.zip` (without sourcemaps or developer-only
+panels):
+```bash
+pnpm --filter ./extension run package:alpha   # emits extension/zeno-alpha-v<version>.zip (gitignored)
+```
+CI also builds and attaches `zeno-extension-alpha` as a 14-day workflow artifact on every PR and
+`main` run. Because `extension/public/manifest.json` pins `"key"`, testers extracting the zip and
+loading it via **`chrome://extensions` → Developer mode → Load unpacked** keep the exact same
+extension ID (required for Google Sign-In). To update later, extract the new zip over that folder
+and click **Reload**; the same `.zip` can also be uploaded to a private Chrome Web Store **Trusted
+Testers** group for auto-updates.
 
 ### A.9 Checks
 ```bash

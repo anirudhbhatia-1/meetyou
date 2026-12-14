@@ -12,6 +12,10 @@ machine (S1-06) and the Meet tab video recorder (S1-13).
   `MINUTES_GATEWAY_URL=http://127.0.0.1:8787 … build`) also streams to the local gateway
   (`backend/apps/gateway`): live transcript and video upload. Use this one when testing on Meet;
   a plain `build` shows "Live transcript is off in this build" in the side panel.
+- `pnpm --filter @meetyou/extension build:alpha` / `package:alpha` builds the staging alpha bundle
+  (strips developer details, local-only banner, and `.map` sourcemaps) and writes
+  `extension/zeno-alpha-v<version>.zip` (`manifest.json` at root, fixed `"key"` so Chrome keeps the
+  same extension ID across unpacked installs and Chrome Web Store Trusted Testers updates).
 - `pnpm --filter @meetyou/extension typecheck` validates the TypeScript sources.
 - `pnpm --filter @meetyou/extension test` runs unit tests.
 
