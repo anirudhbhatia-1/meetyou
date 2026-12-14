@@ -221,7 +221,13 @@ function Library({ api, onSignOut }: { api: LibraryApi; onSignOut: () => void })
                     onActionsChanged={refreshCount}
                   />
                 )}
-                {route.screen === 'actions' && <ActionItems onChanged={refreshCount} />}
+                {route.screen === 'actions' && (
+                  <ActionItems
+                    key={route.owner ?? 'everyone'}
+                    initialOwner={route.owner ?? 'everyone'}
+                    onChanged={refreshCount}
+                  />
+                )}
                 {route.screen === 'settings' && <Settings onSignOut={onSignOut} />}
                 {route.screen === 'catalogue' && import.meta.env.DEV && <Catalogue />}
               </main>

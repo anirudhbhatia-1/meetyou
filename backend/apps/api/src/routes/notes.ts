@@ -137,6 +137,7 @@ export const notesRoutes: FastifyPluginAsync = async (fastify) => {
           .where('workspaceId', '=', workspaceId)
           .where('id', '=', id)
           .where('deletedAt', 'is', null)
+          .forUpdate()
           .executeTakeFirst();
 
         if (!meeting) return null;
@@ -221,6 +222,8 @@ export const notesRoutes: FastifyPluginAsync = async (fastify) => {
       }
 
       const { notes } = parseResult.data;
+      const ids = notes.map((note) => note.id);
+      if (new Set(ids).size !== ids.length) throw new BadRequestError('duplicate note id');
 
       const synced = await request.inWorkspace(async (tx) => {
         const meeting = await tx
@@ -229,16 +232,18 @@ export const notesRoutes: FastifyPluginAsync = async (fastify) => {
           .where('workspaceId', '=', workspaceId)
           .where('id', '=', id)
           .where('deletedAt', 'is', null)
+          .forUpdate()
           .executeTakeFirst();
 
         if (!meeting) return null;
 
-        // Clear existing notes and re-insert in order
-        await tx
+        // Deleting a retained note would detach its summary details via ON DELETE SET NULL.
+        let removed = tx
           .deleteFrom('notes')
           .where('workspaceId', '=', workspaceId)
-          .where('meetingId', '=', id)
-          .execute();
+          .where('meetingId', '=', id);
+        if (ids.length > 0) removed = removed.where('id', 'not in', ids);
+        await removed.execute();
 
         if (notes.length > 0) {
           await tx
@@ -252,6 +257,15 @@ export const notesRoutes: FastifyPluginAsync = async (fastify) => {
                 sessionMs: n.sessionMs,
                 marker: n.marker,
                 order: idx + 1,
+              })),
+            )
+            .onConflict((oc) =>
+              oc.columns(['id', 'meetingId', 'workspaceId']).doUpdateSet((eb) => ({
+                text: eb.ref('excluded.text'),
+                marker: eb.ref('excluded.marker'),
+                sessionMs: eb.ref('excluded.sessionMs'),
+                order: eb.ref('excluded.order'),
+                updatedAt: new Date(),
               })),
             )
             .execute();

@@ -25,6 +25,7 @@ import {
   CALENDAR_CALLBACK_PATH,
   CALENDAR_SCOPE,
   CalendarStatus,
+  ErrorBody,
   EventNotes,
   UpcomingResponse,
 } from '@meetyou/contracts';
@@ -32,7 +33,13 @@ import {
 import { startCalendarConnect } from './auth.ts';
 
 import type { WebAuth } from './auth.ts';
-import type { FolderSaveResult, LibraryApi, MeetingFilter, MeetingSummary } from './types.ts';
+import {
+  SummaryConflictError,
+  type FolderSaveResult,
+  type LibraryApi,
+  type MeetingFilter,
+  type MeetingSummary,
+} from './types.ts';
 
 /** POST/PATCH folder answers mapped to the sheet's errors (DESIGN §11.1). */
 async function folderResult(res: Response): Promise<FolderSaveResult> {
@@ -75,6 +82,16 @@ function toMeetingSummary(body: MeetingSummaryResponse): MeetingSummary | null {
       ? { language: v.language }
       : {}),
   };
+}
+
+/** The notes conflicts the page handles itself (DESIGN §12.2, §14); any other 409 is an error. */
+async function summaryConflict(res: Response): Promise<SummaryConflictError | null> {
+  if (res.status !== 409) return null;
+  const body = ErrorBody.safeParse(await res.json().catch(() => null));
+  const code = body.success ? body.data.error.code : null;
+  return code === 'pending_summary' || code === 'stale_summary'
+    ? new SummaryConflictError(code)
+    : null;
 }
 
 /**
@@ -281,7 +298,8 @@ export function createHttpApi(
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify(patch),
       });
-      if (!res.ok) throw new Error(`item update failed (${res.status})`);
+      if (!res.ok)
+        throw (await summaryConflict(res)) ?? new Error(`item update failed (${res.status})`);
       return SummaryItem.parse(await res.json());
     },
 
@@ -361,12 +379,13 @@ export function createHttpApi(
       return body === null ? [] : MeetingSummaryResponse.parse(body).participants;
     },
 
-    async listActionItems(status) {
+    async listActionItems(status, owner) {
       // Every page: the sidebar count and the page lost items past the first 100 (2026-11-09 audit).
       const rows: ActionItemList['items'] = [];
       let cursor: string | null = null;
       do {
         const query = new URLSearchParams({ status, limit: '100' });
+        if (owner !== undefined) query.set('owner', owner);
         if (cursor !== null) query.set('cursor', cursor);
         const page = ActionItemList.parse(await get(`/v1/action-items?${query.toString()}`));
         rows.push(...page.items);
@@ -389,7 +408,7 @@ export function createHttpApi(
         },
         meetingId,
         meetingTitle,
-        ownerName: ownerIsSelf ? 'You' : (ownerName ?? 'Unassigned'),
+        ownerName,
         ownedBySelf: ownerIsSelf,
       }));
     },
@@ -400,7 +419,11 @@ export function createHttpApi(
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ status }),
       });
-      if (!res.ok) throw new Error(`action item update failed (${res.status})`);
+      if (!res.ok) {
+        throw (
+          (await summaryConflict(res)) ?? new Error(`action item update failed (${res.status})`)
+        );
+      }
     },
 
     async regenerateSummary(meetingId, template) {
@@ -412,7 +435,9 @@ export function createHttpApi(
           body: JSON.stringify({ template }),
         },
       );
-      if (res.status !== 202) throw new Error(`regenerate failed (${res.status})`);
+      if (res.status !== 202) {
+        throw (await summaryConflict(res)) ?? new Error(`regenerate failed (${res.status})`);
+      }
     },
 
     async keepSummary(meetingId, version) {

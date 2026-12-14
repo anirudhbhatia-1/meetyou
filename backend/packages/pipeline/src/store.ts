@@ -31,13 +31,14 @@ export async function lockMeeting(tx: WorkspaceTx, meetingId: string): Promise<b
     .selectFrom('meetings')
     .select('id')
     .where('id', '=', meetingId)
+    .where('deletedAt', 'is', null)
     .forUpdate()
     .executeTakeFirst();
   return row !== undefined;
 }
 
 async function nextVersion(tx: WorkspaceTx, meetingId: string): Promise<number> {
-  await lockMeeting(tx, meetingId);
+  if (!(await lockMeeting(tx, meetingId))) throw new Error('Summary meeting is unavailable');
   const row = await tx
     .selectFrom('summaries')
     .select((eb) => eb.fn.max('version').as('max'))
@@ -49,7 +50,7 @@ async function nextVersion(tx: WorkspaceTx, meetingId: string): Promise<number> 
 export async function storeSummary(
   tx: WorkspaceTx,
   input: StoreSummaryInput,
-): Promise<{ summaryId: string; version: number }> {
+): Promise<{ summaryId: string; version: number; droppedAnchorItemCount: number }> {
   const summaryId = `sum_${newUlid()}`;
   const version = await nextVersion(tx, input.meetingId);
   // Inserted unaccepted; `acceptSummary` below switches over once its items exist.
@@ -82,7 +83,26 @@ export async function storeSummary(
             .execute()
         ).map((r) => r.id),
   );
+  // Notes may also have been removed while the model was working.
+  const anchors = [...new Set(input.summary.items.flatMap((item) => item.anchorNoteId ?? []))];
+  const existingAnchors = new Set(
+    anchors.length === 0
+      ? []
+      : (
+          await tx
+            .selectFrom('notes')
+            .select('id')
+            .where('meetingId', '=', input.meetingId)
+            .where('id', 'in', anchors)
+            .execute()
+        ).map((row) => row.id),
+  );
+  let droppedAnchorItemCount = 0;
   for (const item of input.summary.items) {
+    if (item.anchorNoteId !== null && !existingAnchors.has(item.anchorNoteId)) {
+      droppedAnchorItemCount += 1;
+      continue;
+    }
     const itemId = `sit_${newUlid()}`;
     const segmentIds = item.segmentIds.filter((id) => existing.has(id));
     await tx
@@ -99,7 +119,7 @@ export async function storeSummary(
         dueDate: item.dueDate,
         duePhrase: item.duePhrase,
         status: item.kind === 'action_item' ? 'open' : null,
-        flagged: item.flagged || (item.segmentIds.length > 0 && segmentIds.length === 0),
+        flagged: item.flagged || segmentIds.length !== item.segmentIds.length,
         order: item.order,
       })
       .execute();
@@ -130,7 +150,7 @@ export async function storeSummary(
       outputTokens: input.usage.outputTokens + input.usage.thinkingTokens,
     })
     .execute();
-  return { summaryId, version };
+  return { summaryId, version, droppedAnchorItemCount };
 }
 
 /**
@@ -183,11 +203,26 @@ export async function storeFailedSummary(
 /** Reworded action items still count as the same task at this similarity (and a compatible owner). */
 const SAME_TASK = 0.6;
 
+interface ItemMatch {
+  id: string | null;
+  score: number;
+  sharedEvidence: boolean;
+}
+
+function recordBest(matches: Map<string, ItemMatch>, id: string, match: ItemMatch) {
+  const current = matches.get(id);
+  if (current === undefined || match.score > current.score) {
+    matches.set(id, match);
+  } else if (match.score === current.score && match.id !== current.id) {
+    // Retain the tied score so weaker matches do not take its place.
+    matches.set(id, { ...match, id: null });
+  }
+}
+
 /**
  * Makes `summaryId` the notes the user reads (first run, batch pass, or Keep after a rewrite) and
- * carries done/open over from the version it replaces (ARCHITECTURE §9.3): each new action item
- * takes the status of the most similar old one with a compatible owner, so ticking an item off
- * survives regeneration.
+ * carries action progress and supported edits from the version it replaces (ARCHITECTURE §9.3,
+ * FR-SUM-08). The caller holds the meeting lock while selecting and accepting a version.
  */
 export async function acceptSummary(
   tx: WorkspaceTx,
@@ -222,36 +257,107 @@ export async function acceptSummary(
     .execute();
   if (previous === undefined) return;
 
-  const actions = (id: string) =>
+  const items = (id: string) =>
     tx
       .selectFrom('summaryItems')
-      .select(['id', 'text', 'ownerParticipantId', 'status', 'completedAt'])
+      .select([
+        'id',
+        'kind',
+        'text',
+        'anchorNoteId',
+        'ownerParticipantId',
+        'dueDate',
+        'duePhrase',
+        'status',
+        'completedAt',
+        'userEdited',
+      ])
       .where('summaryId', '=', id)
-      .where('kind', '=', 'action_item')
+      .where('kind', 'in', ['action_item', 'decision', 'question', 'anchor_detail'])
       .orderBy('order')
       .execute();
-  const before = (await actions(previous.id)).filter((a) => a.status === 'done');
-  const used = new Set<string>();
-  for (const item of await actions(summaryId)) {
-    let best: (typeof before)[number] | undefined;
-    let bestScore = SAME_TASK;
+  const before = await items(previous.id);
+  const after = await items(summaryId);
+  if (before.length === 0 || after.length === 0) return;
+  const citations = await tx
+    .selectFrom('citations')
+    .select(['summaryItemId', 'segmentId'])
+    .where('meetingId', '=', meetingId)
+    .where(
+      'summaryItemId',
+      'in',
+      [...before, ...after].map((item) => item.id),
+    )
+    .execute();
+  const evidence = new Map<string, Set<string>>();
+  for (const citation of citations) {
+    const segments = evidence.get(citation.summaryItemId) ?? new Set<string>();
+    segments.add(citation.segmentId);
+    evidence.set(citation.summaryItemId, segments);
+  }
+
+  const oldMatches = new Map<string, ItemMatch>();
+  const newMatches = new Map<string, ItemMatch>();
+  for (const item of after) {
+    const newEvidence = evidence.get(item.id);
     for (const old of before) {
-      if (used.has(old.id)) continue;
+      if (old.kind !== item.kind || old.anchorNoteId !== item.anchorNoteId) continue;
+      const oldEvidence = evidence.get(old.id);
+      const exactEvidence =
+        oldEvidence !== undefined &&
+        oldEvidence.size === newEvidence?.size &&
+        [...oldEvidence].every((id) => newEvidence.has(id));
+      const sharedEvidence =
+        oldEvidence !== undefined &&
+        newEvidence !== undefined &&
+        [...oldEvidence].some((id) => newEvidence.has(id));
+      if (oldEvidence !== undefined && newEvidence !== undefined && !sharedEvidence) continue;
+      if (item.kind !== 'action_item') {
+        if (exactEvidence) {
+          recordBest(oldMatches, old.id, { id: item.id, score: 1, sharedEvidence });
+          recordBest(newMatches, item.id, { id: old.id, score: 1, sharedEvidence });
+        }
+        continue;
+      }
       const owners =
         old.ownerParticipantId === null ||
         item.ownerParticipantId === null ||
         old.ownerParticipantId === item.ownerParticipantId;
-      const score = textSimilarity(old.text, item.text);
-      if (owners && score >= bestScore) {
-        best = old;
-        bestScore = score;
-      }
+      const similarity = textSimilarity(old.text, item.text);
+      if (similarity < SAME_TASK || (!owners && !(old.userEdited && exactEvidence))) continue;
+      const sameOwner =
+        old.ownerParticipantId !== null && old.ownerParticipantId === item.ownerParticipantId;
+      const score = similarity + Number(sharedEvidence) + Number(sameOwner) * 0.01;
+      recordBest(oldMatches, old.id, { id: item.id, score, sharedEvidence });
+      recordBest(newMatches, item.id, { id: old.id, score, sharedEvidence });
     }
-    if (best === undefined) continue;
-    used.add(best.id);
+  }
+  const oldById = new Map(before.map((item) => [item.id, item]));
+  for (const item of after) {
+    const match = newMatches.get(item.id);
+    if (match === undefined || match.id === null) continue;
+    const old = oldById.get(match.id);
+    if (old === undefined || oldMatches.get(old.id)?.id !== item.id || item.userEdited) continue;
+    const keepEdits = old.userEdited && match.sharedEvidence;
+    const status = old.status ?? 'open';
+    const completedAt = status === 'done' ? old.completedAt : null;
+    const action = item.kind === 'action_item';
+    const progressChanged =
+      action && (status !== item.status || completedAt?.getTime() !== item.completedAt?.getTime());
+    if (!keepEdits && !progressChanged) continue;
     await tx
       .updateTable('summaryItems')
-      .set({ status: 'done', completedAt: best.completedAt ?? new Date() })
+      .set({
+        ...(progressChanged ? { status, completedAt } : {}),
+        ...(keepEdits ? { text: old.text, userEdited: true } : {}),
+        ...(keepEdits && action
+          ? {
+              ownerParticipantId: old.ownerParticipantId,
+              dueDate: old.dueDate,
+              duePhrase: old.duePhrase,
+            }
+          : {}),
+      })
       .where('id', '=', item.id)
       .execute();
   }

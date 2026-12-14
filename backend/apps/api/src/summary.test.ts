@@ -33,7 +33,12 @@ describe('summary endpoints', () => {
       const out: SummaryOutput = {
         title: 'Release sync',
         overview: `Overview ${version}`,
-        anchored_sections: [],
+        anchored_sections: [
+          {
+            note_id: 'note_release',
+            details: [{ text: 'Release on Friday', segment_ids: [segs[0]?.id ?? ''] }],
+          },
+        ],
         decisions: [{ text: 'Release moves to Friday', segment_ids: [segs[0]?.id ?? ''] }],
         action_items: [
           {
@@ -101,6 +106,18 @@ describe('summary endpoints', () => {
         externalMeetingCode: 'abc-defg-hij',
         startedAt: new Date('2026-11-07T04:30:00Z'),
       });
+      await tx
+        .insertInto('notes')
+        .values({
+          id: 'note_release',
+          workspaceId,
+          meetingId,
+          text: 'Release',
+          sessionMs: 0,
+          marker: null,
+          order: 1,
+        })
+        .execute();
       await storeSegments(tx, segs, () => `spc_${newUlid()}`);
       await endMeeting(tx, meetingId, new Date('2026-11-07T04:40:00Z'));
     });
@@ -150,6 +167,7 @@ describe('summary endpoints', () => {
   });
 
   it('regenerates into a candidate, then keeps or discards it', async () => {
+    const old = (await summary()).body?.current?.items.find((i) => i.kind === 'action_item');
     const res = await app.inject({
       method: 'POST',
       url: `/v1/meetings/${meetingId}/summary:regenerate`,
@@ -172,6 +190,13 @@ describe('summary endpoints', () => {
       current: { version: 1 },
       candidate: { version: 2, template: 'standup', overview: 'Overview v2' },
     });
+    const concurrent = await app.inject({
+      method: 'POST',
+      url: `/v1/meetings/${meetingId}/summary:regenerate`,
+      headers: auth(),
+      payload: {},
+    });
+    expect(concurrent.statusCode).toBe(409);
     const keep = await app.inject({
       method: 'POST',
       url: `/v1/meetings/${meetingId}/summary:keep`,
@@ -180,6 +205,22 @@ describe('summary endpoints', () => {
     });
     expect(keep.statusCode).toBe(204);
     expect((await summary()).body).toMatchObject({ current: { version: 2 }, candidate: null });
+    for (const action of ['keep', 'discard']) {
+      const stale = await app.inject({
+        method: 'POST',
+        url: `/v1/meetings/${meetingId}/summary:${action}`,
+        headers: auth(),
+        payload: { version: 1 },
+      });
+      expect(stale.statusCode).toBe(404);
+    }
+    const staleEdit = await app.inject({
+      method: 'PATCH',
+      url: `/v1/summary-items/${old?.id}`,
+      headers: auth(),
+      payload: { status: 'done' },
+    });
+    expect(staleEdit.statusCode).toBe(409);
     // The kept template becomes the meeting's (the Meetings filter follows it).
     const meeting = await app.inject({
       method: 'GET',
@@ -213,6 +254,16 @@ describe('summary endpoints', () => {
       });
     const done = await patch({ status: 'done' });
     expect(SummaryItem.parse(done.json())).toMatchObject({ status: 'done', userEdited: false });
+    const moved = await patch({ dueDate: '2026-12-31' });
+    expect(SummaryItem.parse(moved.json())).toMatchObject({
+      dueDate: '2026-12-31',
+      duePhrase: null,
+    });
+    await patch({ dueDate: null });
+    expect((await summary()).body?.current?.items.find((i) => i.id === action?.id)).toMatchObject({
+      dueDate: null,
+      duePhrase: null,
+    });
     const edited = await patch({ text: 'Send the release notes to QA' });
     expect(SummaryItem.parse(edited.json())).toMatchObject({ userEdited: true });
     expect((await patch({ ownerParticipantId: 'prt_not_in_meeting' })).statusCode).toBe(400);
@@ -232,6 +283,56 @@ describe('summary endpoints', () => {
     expect(done.items[0]).toMatchObject({ meetingId, meetingTitle: 'Release sync' });
     expect((await list('status=open')).items).toHaveLength(0);
     expect((await list('status=all')).items).toHaveLength(1);
+  });
+
+  it('moves tasks in and out of personal to-dos on reassignment without leaking meeting data', async () => {
+    const { body } = await summary();
+    const item = body?.current?.items.find((i) => i.kind === 'action_item');
+    const remote = `prt_${newUlid()}`;
+    const workspaceId = people[0]?.workspaceId ?? '';
+    await env.db.inWorkspace(workspaceId, (tx) =>
+      tx
+        .insertInto('participants')
+        .values({
+          id: remote,
+          workspaceId,
+          meetingId,
+          displayName: 'Gaurav Sharma',
+          isSelf: false,
+          source: 'dom',
+        })
+        .execute(),
+    );
+    const personal = async (who = 0) =>
+      ActionItemList.parse(
+        (
+          await app.inject({
+            method: 'GET',
+            url: '/v1/action-items?owner=me&status=done',
+            headers: auth(who),
+          })
+        ).json(),
+      ).items.map((i) => i.id);
+    const assign = async (ownerParticipantId: string | null) => {
+      const res = await app.inject({
+        method: 'PATCH',
+        url: `/v1/summary-items/${item?.id}`,
+        headers: auth(),
+        payload: { ownerParticipantId },
+      });
+      expect(res.statusCode).toBe(200);
+    };
+    const self = body?.participants.find((p) => p.isSelf);
+    await assign(self?.id ?? null);
+    expect(await personal()).toEqual([item?.id]);
+    await assign(remote);
+    expect(await personal()).toEqual([]);
+    expect(await personal(1)).toEqual([]);
+    await assign(null);
+    expect(await personal()).toEqual([]);
+    await assign(self?.id ?? null);
+    expect(await personal()).toEqual([item?.id]);
+    await assign(item?.ownerParticipantId ?? null);
   });
 
   it('records feedback on notes the user owns only', async () => {
@@ -287,6 +388,59 @@ describe('summary endpoints', () => {
     await env.db.inWorkspace(people[0]?.workspaceId ?? '', (tx) =>
       tx.updateTable('meetings').set({ status: 'ready' }).where('id', '=', meetingId).execute(),
     );
+  });
+
+  it('keeps summary anchors through note sync and removes only deleted anchors', async () => {
+    const note = { id: 'note_release', text: 'Updated release', marker: null, sessionMs: 100 };
+    const other = { ...note, id: 'note_other', text: 'Other' };
+    const sync = (notes: (typeof note)[]) =>
+      app.inject({
+        method: 'PUT',
+        url: `/v1/meetings/${meetingId}/notes`,
+        headers: auth(),
+        payload: { notes },
+      });
+    const anchor = async () =>
+      (await summary()).body?.current?.items.find((i) => i.kind === 'anchor_detail');
+    expect((await anchor())?.anchorNoteId).toBe(note.id);
+    expect((await sync([other, note])).statusCode).toBe(200);
+    expect((await summary()).body?.notes).toEqual([other, note]);
+    expect((await sync([note, note])).statusCode).toBe(400);
+    expect(await anchor()).toMatchObject({ anchorNoteId: note.id, segmentIds: [segs[0]?.id] });
+    expect((await sync([other])).statusCode).toBe(200);
+    expect((await anchor())?.anchorNoteId).toBeNull();
+  });
+
+  it('opens action evidence in the same time order after edits and across meetings', async () => {
+    const action = (await summary()).body?.current?.items.find((i) => i.kind === 'action_item');
+    const workspaceId = people[0]?.workspaceId ?? '';
+    await env.db.inWorkspace(workspaceId, (tx) =>
+      tx
+        .insertInto('citations')
+        .values({
+          id: `cit_${newUlid()}`,
+          workspaceId,
+          meetingId,
+          summaryItemId: action?.id ?? '',
+          segmentId: segs[0]?.id ?? '',
+        })
+        .execute(),
+    );
+    const edited = await app.inject({
+      method: 'PATCH',
+      url: `/v1/summary-items/${action?.id}`,
+      headers: auth(),
+      payload: { status: 'open' },
+    });
+    const list = await app.inject({ method: 'GET', url: '/v1/action-items', headers: auth() });
+    const ids = segs.map((s) => s.id);
+    expect(SummaryItem.parse(edited.json()).segmentIds).toEqual(ids);
+    expect(
+      ActionItemList.parse(list.json()).items.find((i) => i.id === action?.id)?.segmentIds,
+    ).toEqual(ids);
+    expect(
+      (await summary()).body?.current?.items.find((i) => i.id === action?.id)?.segmentIds,
+    ).toEqual(ids);
   });
 
   it('pages action items without skipping items stored in the same millisecond', async () => {

@@ -25,7 +25,7 @@ export interface SummarizeOptions {
 
 /** One finished run: the unvalidated-for-grounding output plus what produced it (§10.2 step 7). */
 export interface SummaryRun {
-  /** Schema-valid; citation, owner and date checks are the validation chain's job (S3-02). */
+  /** Out-of-scope citations may be stripped. The validation chain flags unsupported items. */
   output: SummaryOutput;
   usage: LlmUsage;
   model: string;
@@ -67,9 +67,40 @@ function mergeSystemPrompt(template: SummaryTemplate, language: SummaryLanguage)
   ].join('\n');
 }
 
+function restrictCitations(output: SummaryOutput, allowed: ReadonlySet<string>): SummaryOutput {
+  const restrict = <T extends { segment_ids: string[] }>(items: T[]): T[] =>
+    items.map((item) => ({
+      ...item,
+      segment_ids: item.segment_ids.filter((id) => allowed.has(id)),
+    }));
+  return {
+    ...output,
+    anchored_sections: output.anchored_sections.map((section) => ({
+      ...section,
+      details: restrict(section.details),
+    })),
+    decisions: restrict(output.decisions),
+    action_items: restrict(output.action_items),
+    open_questions: restrict(output.open_questions),
+  };
+}
+
+function partialCitationIds(partials: readonly SummaryOutput[]): Set<string> {
+  return new Set(
+    partials.flatMap((p) =>
+      [
+        ...p.anchored_sections.flatMap((s) => s.details),
+        ...p.decisions,
+        ...p.action_items,
+        ...p.open_questions,
+      ].flatMap((i) => i.segment_ids),
+    ),
+  );
+}
+
 /**
  * Summarizes one meeting (S3-01, ARCHITECTURE §10.1): a single pass for typical meetings, parts
- * plus a merge pass above `chunkThresholdTokens`. Returns schema-valid output; the validation chain
+ * plus a merge pass above `chunkThresholdTokens`. The validation chain
  * (S3-02) then checks citations, owners and dates against the meeting's own data.
  */
 export async function summarize(
@@ -109,7 +140,8 @@ export async function summarize(
     const partials: SummaryOutput[] = [];
     for (const [i, window] of windows.entries()) {
       const block = inputBlock(input, window, { index: i + 1, count: windows.length });
-      partials.push(await generate(system, block, counters));
+      const partial = await generate(system, block, counters);
+      partials.push(restrictCitations(partial, new Set(window.map((segment) => segment.id))));
     }
     const notes = input.notes.map((n) => `[${n.id}] ${asData(n.text)}`).join('\n');
     const participants = input.participants.map((p) => `${p.id} | ${asData(p.name)}`).join('\n');
@@ -119,7 +151,12 @@ export async function summarize(
       // Partial summaries are model output built from meeting data: data again, not instructions.
       `<partial_summaries>\n${partials.map((p) => asData(JSON.stringify(p))).join('\n')}\n</partial_summaries>`,
     ].join('\n');
-    output = await generate(mergeSystemPrompt(template, input.language), mergeInput, counters);
+    const merged = await generate(
+      mergeSystemPrompt(template, input.language),
+      mergeInput,
+      counters,
+    );
+    output = restrictCitations(merged, partialCitationIds(partials));
   }
 
   return {

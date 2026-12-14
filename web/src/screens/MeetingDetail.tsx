@@ -16,6 +16,7 @@ import { formatLength, formatWhen, meetingTitle, TEMPLATE_LABEL } from '../lib/f
 import { meetingRecordingLabel } from '../lib/meeting-recording.ts';
 import { saveTextFile, toNotesDoc } from '../lib/notes-doc.ts';
 import { href, navigate, type DetailTab } from '../lib/router.ts';
+import { summaryConflictMessage } from '../lib/summary-conflict.ts';
 import { useAsync } from '../lib/useAsync.ts';
 import { AskTab, type AskCitation } from './AskTab.tsx';
 import { ActionItemsCard, CitationCard } from './CitationRail.tsx';
@@ -152,6 +153,12 @@ export function MeetingDetail({
   const candidate = summary.data?.candidate ?? null;
   const shownVersion = summary.data?.version ?? null;
   const [rewriteFrom, setRewriteFrom] = useState<number | null>(null);
+  const rewriteFailed = (error: unknown, fallback: string) => {
+    const conflict = summaryConflictMessage(error);
+    // A rewrite started elsewhere waits for Keep / Go back: reload to show its banner.
+    if (conflict !== null) summary.reload();
+    toast({ message: conflict ?? fallback });
+  };
   const rewrite = (template: Meeting['template']) => {
     void api
       .regenerateSummary(meetingId, template)
@@ -159,7 +166,7 @@ export function MeetingDetail({
         setRewriteFrom(shownVersion);
         setRewriting(template);
       })
-      .catch(() => toast({ message: 'Couldn’t rewrite the notes. Try again.' }));
+      .catch((error: unknown) => rewriteFailed(error, 'Couldn’t rewrite the notes. Try again.'));
   };
   // Notes written before "Write my notes in" changed stay in the old language until rewritten
   // (Settings says so); say it on the page and offer the rewrite (2026-11-10).
@@ -462,7 +469,7 @@ export function MeetingDetail({
                       setRewriteFrom(shownVersion);
                       setRewriting(m.template);
                     })
-                    .catch(() => toast({ message: 'Couldn’t start. Try again.' }));
+                    .catch((error: unknown) => rewriteFailed(error, 'Couldn’t start. Try again.'));
                 }}
               />
             )}
@@ -542,6 +549,10 @@ export function MeetingDetail({
                 summary={summary.data ?? null}
                 people={people.data ?? []}
                 onChanged={onActionsChanged}
+                onStale={() => {
+                  summary.reload();
+                  onActionsChanged();
+                }}
               />
             </aside>
           </div>

@@ -29,6 +29,36 @@ export function localDate(at: Date, timeZone: string = DEFAULT_TIME_ZONE): strin
   return new Intl.DateTimeFormat('en-CA', { timeZone }).format(at);
 }
 
+/**
+ * The workspace owner's current display name (their Google profile name, refreshed at every
+ * sign-in), used only to recognise direct addresses to the user in owner validation. Not the
+ * workspace name: that copies the name once at first sign-in and is never updated. Null when
+ * unknown or when the profile had no name and the email stood in for it. Sets `app.user_id` for
+ * the rest of the transaction (the users policy needs it), so call it last.
+ */
+export async function ownerDisplayName(tx: WorkspaceTx): Promise<string | null> {
+  const owner = await tx
+    .selectFrom('memberships')
+    .select('userId')
+    .where('role', '=', 'owner')
+    .orderBy('createdAt')
+    .limit(1)
+    .executeTakeFirst();
+  if (owner === undefined) return null;
+  await tx
+    .selectNoFrom((eb) =>
+      eb.fn('set_config', [eb.val('app.user_id'), eb.val(owner.userId), eb.lit(true)]).as('set'),
+    )
+    .execute();
+  const user = await tx
+    .selectFrom('users')
+    .select('displayName')
+    .where('id', '=', owner.userId)
+    .executeTakeFirst();
+  const name = user?.displayName.trim() ?? '';
+  return name === '' || name.includes('@') ? null : name;
+}
+
 /** Name used for the recording user when the meeting has no self participant yet. */
 const SELF_NAME = 'You';
 

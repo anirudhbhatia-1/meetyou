@@ -15,6 +15,8 @@ export interface SummarySegment {
   endMs: number;
   /** Display name already resolved by the caller (the user's name on `me`, a speaker on `them`). */
   speaker: string;
+  /** The user's microphone lane, where identity is known even if display names collide. */
+  isSelf?: boolean;
   text: string;
   /** Probable echo of the other lane (§8.1 step 7): never shown to the model. */
   echo: boolean;
@@ -64,6 +66,7 @@ export function summarySegments(segments: readonly Segment[], selfName: string):
       startMs: s.startMs,
       endMs: s.endMs,
       speaker,
+      isSelf: s.lane === 'me',
       text: s.text,
       echo: s.flags.includes('echo'),
     };

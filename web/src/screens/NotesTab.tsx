@@ -15,6 +15,7 @@ import type { Meeting, MeetingSummary, Participant } from '../api/types.ts';
 import { useApi } from '../lib/api-context.ts';
 import { numberCitations } from '../lib/citations.ts';
 import { formatClock, MARKER_LABEL, segmentLang } from '../lib/format.ts';
+import { summaryConflictMessage } from '../lib/summary-conflict.ts';
 import { MinutesView } from './MinutesView.tsx';
 import { NotesFeedback } from './SummaryControls.tsx';
 
@@ -90,9 +91,12 @@ export function Bullet({
       setDraft(item.text);
       return;
     }
-    api.editSummaryItem(item.id, { text }).then(onEdited, () => {
+    api.editSummaryItem(item.id, { text }).then(onEdited, (error: unknown) => {
       setDraft(item.text);
-      toast({ message: 'Couldn’t save your edit. Try again.' });
+      const conflict = summaryConflictMessage(error);
+      toast({ message: conflict ?? 'Couldn’t save your edit. Try again.' });
+      // The notes were replaced: onEdited reloads them, so the next edit is on the current version.
+      if (conflict !== null) onEdited(item);
     });
   };
 

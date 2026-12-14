@@ -3,8 +3,9 @@ import { createMeetingForSession, endMeeting, storeSegments } from '@meetyou/db'
 import { createTestDb } from '@meetyou/db/testing';
 import { LlmHttpError, LlmRefusedError, type LlmProvider } from '@meetyou/providers';
 import type { JobHelpers } from 'graphile-worker';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
+import { acceptSummary } from './store.ts';
 import { summarizeTask } from './task.ts';
 
 /** The fast path end to end on PGlite with RLS (S3-03). */
@@ -17,7 +18,7 @@ describe('meeting.summarize', () => {
   beforeAll(async () => {
     env = await createTestDb();
     const account = await env.db.signInGoogleUser(
-      { googleSub: 'pipe', email: 'pipe@example.com', displayName: 'Pipe' },
+      { googleSub: 'pipe', email: 'pipe@example.com', displayName: 'Anirudh Bhatia' },
       {
         userId: `usr_${newUlid()}`,
         workspaceId: `ws_${newUlid()}`,
@@ -149,6 +150,112 @@ describe('meeting.summarize', () => {
     expect(r.usage).toEqual([{ llmModel: 'fake-model-001', inputTokens: 1000, outputTokens: 500 }]);
   });
 
+  it('routes direct requests to the addressee without sending the profile name to the model', async () => {
+    const { meetingId, segs } = await recorded([
+      'Anirudh, please prepare the invoice.',
+      'Gaurav, please send the deck.',
+    ]);
+    const remote = `prt_${newUlid()}`;
+    await env.db.inWorkspace(workspaceId, (tx) =>
+      tx
+        .insertInto('participants')
+        .values({
+          id: remote,
+          workspaceId,
+          meetingId,
+          displayName: 'Gaurav Sharma',
+          isSelf: false,
+          source: 'dom',
+        })
+        .execute(),
+    );
+    const calls: string[] = [];
+    const task = summarizeTask({
+      db: env.db,
+      llm: llm(
+        (self) => ({
+          title: 'Launch',
+          overview: 'Two tasks',
+          topics: [],
+          anchored_sections: [],
+          decisions: [],
+          open_questions: [],
+          action_items: ['Prepare the invoice', 'Send the deck'].map((task, i) => ({
+            task,
+            owner_participant_id: i === 0 ? 'unassigned' : self,
+            due_phrase: null,
+            due_date: null,
+            segment_ids: [segs[i]?.id ?? ''],
+          })),
+        }),
+        calls,
+      ),
+    });
+    await task.handle({ workspaceId, meetingId, reason: 'session_end' }, helpers);
+    const self = await env.db.inWorkspace(workspaceId, (tx) =>
+      tx
+        .selectFrom('participants')
+        .select('id')
+        .where('meetingId', '=', meetingId)
+        .where('isSelf', '=', true)
+        .executeTakeFirstOrThrow(),
+    );
+    expect((await row(meetingId)).items.map((i) => i.ownerParticipantId)).toEqual([
+      self.id,
+      remote,
+    ]);
+    expect(calls[0]).not.toContain('Anirudh Bhatia');
+  });
+
+  it("recognises the user by their current profile name, not the workspace's first name", async () => {
+    const signIn = (displayName: string) =>
+      env.db.signInGoogleUser(
+        { googleSub: 'pipe', email: 'pipe@example.com', displayName },
+        {
+          userId: `usr_${newUlid()}`,
+          workspaceId: `ws_${newUlid()}`,
+          membershipId: `mem_${newUlid()}`,
+          settingsId: `set_${newUlid()}`,
+        },
+      );
+    // A later sign-in updates the profile; the workspace keeps the name of the first one.
+    await signIn('Ravi Kumar');
+    try {
+      const { meetingId, segs } = await recorded(['Ravi, please prepare the invoice.']);
+      await summarizeTask({
+        db: env.db,
+        llm: llm(() => ({
+          title: 'Invoice',
+          overview: 'One task',
+          topics: [],
+          anchored_sections: [],
+          decisions: [],
+          open_questions: [],
+          action_items: [
+            {
+              task: 'Prepare the invoice',
+              owner_participant_id: 'unassigned',
+              due_phrase: null,
+              due_date: null,
+              segment_ids: [segs[0]?.id ?? ''],
+            },
+          ],
+        })),
+      }).handle({ workspaceId, meetingId, reason: 'session_end' }, helpers);
+      const self = await env.db.inWorkspace(workspaceId, (tx) =>
+        tx
+          .selectFrom('participants')
+          .select('id')
+          .where('meetingId', '=', meetingId)
+          .where('isSelf', '=', true)
+          .executeTakeFirstOrThrow(),
+      );
+      expect((await row(meetingId)).items.map((i) => i.ownerParticipantId)).toEqual([self.id]);
+    } finally {
+      await signIn('Anirudh Bhatia');
+    }
+  });
+
   it('adds a regenerated version as a candidate, leaving the meeting and accepted notes alone', async () => {
     const { meetingId, segs } = await recorded([
       'Standup shuru karte hain.',
@@ -176,6 +283,200 @@ describe('meeting.summarize', () => {
     ]);
     expect(r.meeting.status).toBe('ready');
     expect(segs).toHaveLength(2);
+  });
+
+  it('carries edited and completed actions to their unique evidence matches on Keep', async () => {
+    const { meetingId, segs } = await recorded([
+      'I will send the release notes.',
+      'I will send a separate deck.',
+    ]);
+    const output = (
+      self: string,
+      actions: { task: string; segmentIndex: number; extraCitation?: boolean }[],
+    ): SummaryOutput => ({
+      title: 'Release',
+      overview: 'Release updates.',
+      anchored_sections: [],
+      decisions: [{ text: 'Send the release notes', segment_ids: [segs[0]?.id ?? ''] }],
+      action_items: actions.map(({ task, segmentIndex, extraCitation }) => ({
+        task,
+        owner_participant_id: self,
+        due_date: null,
+        due_phrase: null,
+        segment_ids: extraCitation
+          ? segs.map((segment) => segment.id)
+          : [segs[segmentIndex]?.id ?? ''],
+      })),
+      open_questions: [],
+      topics: [],
+    });
+    await summarizeTask({
+      db: env.db,
+      llm: llm((self) => output(self, [{ task: 'Send the release notes', segmentIndex: 0 }])),
+    }).handle({ workspaceId, meetingId, reason: 'session_end' }, helpers);
+    const completedAt = new Date('2026-11-08T00:00:00Z');
+    await env.db.inWorkspace(workspaceId, async (tx) => {
+      await tx
+        .updateTable('summaryItems')
+        .set({
+          text: 'Send the final release notes',
+          ownerParticipantId: null,
+          dueDate: '2026-11-09',
+          userEdited: true,
+          status: 'done',
+          completedAt,
+        })
+        .where('meetingId', '=', meetingId)
+        .where('kind', '=', 'action_item')
+        .execute();
+      await tx
+        .updateTable('summaryItems')
+        .set({ text: 'Confirm distribution of the final notes', userEdited: true })
+        .where('meetingId', '=', meetingId)
+        .where('kind', '=', 'decision')
+        .execute();
+    });
+    await summarizeTask({
+      db: env.db,
+      llm: llm((self) =>
+        output(self, [
+          { task: 'Send the release notes', segmentIndex: 0 },
+          { task: 'Send the final release notes', segmentIndex: 1 },
+          { task: 'Send the final release notes', segmentIndex: 0, extraCitation: true },
+        ]),
+      ),
+    }).handle({ workspaceId, meetingId, reason: 'regenerate' }, helpers);
+    const candidate = (await row(meetingId)).summaries.find((version) => !version.accepted);
+    expect(candidate).toBeDefined();
+    const items = await env.db.inWorkspace(workspaceId, async (tx) => {
+      const summaryId = candidate?.id ?? '';
+      await acceptSummary(tx, meetingId, summaryId);
+      const decision = await tx
+        .selectFrom('summaryItems')
+        .select(['text', 'userEdited', 'status'])
+        .where('summaryId', '=', summaryId)
+        .where('kind', '=', 'decision')
+        .executeTakeFirstOrThrow();
+      expect(decision).toEqual({
+        text: 'Confirm distribution of the final notes',
+        userEdited: true,
+        status: null,
+      });
+      const actions = await tx
+        .selectFrom('summaryItems')
+        .select([
+          'id',
+          'status',
+          'completedAt',
+          'userEdited',
+          'text',
+          'dueDate',
+          'ownerParticipantId',
+        ])
+        .where('summaryId', '=', summaryId)
+        .where('kind', '=', 'action_item')
+        .orderBy('order')
+        .execute();
+      const citations = await tx
+        .selectFrom('citations')
+        .select('segmentId')
+        .where('summaryItemId', '=', actions[2]?.id ?? '')
+        .execute();
+      expect(citations.map((citation) => citation.segmentId).sort()).toEqual(
+        segs.map(({ id }) => id).sort(),
+      );
+      return actions;
+    });
+    expect(items).toMatchObject([
+      { status: 'open', userEdited: false, text: 'Send the release notes' },
+      { status: 'open', userEdited: false, text: 'Send the final release notes' },
+      {
+        status: 'done',
+        completedAt,
+        userEdited: true,
+        text: 'Send the final release notes',
+        ownerParticipantId: null,
+        dueDate: '2026-11-09',
+      },
+    ]);
+  });
+
+  it('records a failed regeneration when no model is configured', async () => {
+    const { meetingId } = await recorded(['Kuch baat hui.']);
+    const task = summarizeTask({ db: env.db, llm: null });
+    await task.handle({ workspaceId, meetingId, reason: 'session_end' }, helpers);
+    await task.handle({ workspaceId, meetingId, reason: 'regenerate' }, helpers);
+    const r = await row(meetingId);
+    expect(r.meeting.status).toBe('ready');
+    expect(r.summaries).toMatchObject([{ version: 1, status: 'failed', accepted: false }]);
+  });
+
+  it('stores surviving items when a note and cited segment disappear during generation', async () => {
+    const { meetingId, segs } = await recorded(['Send the release notes.', 'Send them to Asha.']);
+    const noteId = `note_${newUlid()}`;
+    await env.db.inWorkspace(workspaceId, (tx) =>
+      tx
+        .insertInto('notes')
+        .values({
+          id: noteId,
+          workspaceId,
+          meetingId,
+          text: 'Release notes',
+          sessionMs: 0,
+          marker: null,
+        })
+        .execute(),
+    );
+    const provider = llm(() => ({
+      title: 'Release',
+      overview: 'Release updates.',
+      anchored_sections: [
+        {
+          note_id: noteId,
+          details: [{ text: 'Send the release notes', segment_ids: [segs[0]?.id ?? ''] }],
+        },
+      ],
+      decisions: [
+        { text: 'Send the release notes to Asha', segment_ids: segs.map(({ id }) => id) },
+      ],
+      action_items: [],
+      open_questions: [],
+      topics: [],
+    }));
+    const lines: string[] = [];
+    const spy = vi.spyOn(console, 'log').mockImplementation((line: unknown) => {
+      lines.push(String(line));
+    });
+    try {
+      await summarizeTask({
+        db: env.db,
+        llm: {
+          ...provider,
+          async generateStructured(request) {
+            await env.db.inWorkspace(workspaceId, async (tx) => {
+              await tx.deleteFrom('notes').where('id', '=', noteId).execute();
+              await tx
+                .deleteFrom('transcriptSegments')
+                .where('id', '=', segs[1]?.id ?? '')
+                .execute();
+            });
+            return provider.generateStructured(request);
+          },
+        },
+      }).handle({ workspaceId, meetingId, reason: 'session_end' }, helpers);
+    } finally {
+      spy.mockRestore();
+    }
+    const r = await row(meetingId);
+    expect(r.summaries).toMatchObject([{ status: 'ready', accepted: true }]);
+    expect(r.items).toMatchObject([{ kind: 'decision', flagged: true }]);
+    expect(r.citations).toEqual([{ segmentId: segs[0]?.id }]);
+    // The dropped detail is counted, without its content.
+    const stored = lines.map((line) => JSON.parse(line) as Record<string, unknown>);
+    expect(stored.find((line) => line.message === 'summary.stored')).toMatchObject({
+      meetingId,
+      droppedAnchorItemCount: 1,
+    });
   });
 
   it('marks the meeting failed (no retry) when the model output stays invalid or is refused', async () => {

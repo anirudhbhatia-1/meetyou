@@ -21,6 +21,7 @@ import {
   peopleLabel,
 } from '../lib/format.ts';
 import { href, navigate } from '../lib/router.ts';
+import { summaryConflictMessage } from '../lib/summary-conflict.ts';
 import { useAsync } from '../lib/useAsync.ts';
 import { UpNext } from './Calendar.tsx';
 
@@ -103,18 +104,20 @@ export function Home({ onActionsChanged }: { onActionsChanged: () => void }) {
   const now = new Date();
   const me = useAsync(() => api.me(), []);
   const recent = useAsync(() => api.listMeetings({ query: '', template: 'all' }, 4), []);
-  const todos = useAsync(() => api.listActionItems('open'), []);
+  const todos = useAsync(() => api.listActionItems('open', 'me'), []);
   const settings = useAsync(() => api.getSettings(), []);
 
-  const mine = (todos.data ?? []).filter((row) => row.ownedBySelf).slice(0, 4);
+  const mine = (todos.data ?? []).slice(0, 4);
 
   const toggle = async (id: string, done: boolean) => {
     try {
       await api.setActionItemStatus(id, done ? 'done' : 'open');
-    } catch {
+    } catch (error) {
       // Like the Action items page: say so, and let the reload put the checkbox back.
-      toast({ message: 'Couldn’t save that. Try again.' });
+      const conflict = summaryConflictMessage(error);
+      toast({ message: conflict ?? 'Couldn’t save that. Try again.' });
       todos.reload();
+      if (conflict !== null) onActionsChanged();
       return;
     }
     analytics.track('action_item_status', { status: done ? 'done' : 'open' });
@@ -209,7 +212,7 @@ export function Home({ onActionsChanged }: { onActionsChanged: () => void }) {
         <Card>
           <div className="card-head">
             <h2>Your to-dos</h2>
-            <a className="link" href={href({ screen: 'actions' })}>
+            <a className="link" href={href({ screen: 'actions', owner: 'me' })}>
               See all
             </a>
           </div>

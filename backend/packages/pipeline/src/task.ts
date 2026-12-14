@@ -9,9 +9,9 @@ import { z } from 'zod';
 import { nameLiveClusters } from './batch/naming.ts';
 import { MIN_BATCH_MS, retranscribeJob, retranscribeJobKey } from './batch/task.ts';
 import { suggestFolderJob, suggestFolderJobKey } from './folder-task.ts';
-import { ensureSelfParticipant, loadMeeting } from './meeting-data.ts';
+import { ensureSelfParticipant, loadMeeting, ownerDisplayName } from './meeting-data.ts';
 import { scheduleAudioRetention } from './retention.ts';
-import { storeFailedSummary, storeSummary } from './store.ts';
+import { lockMeeting, storeFailedSummary, storeSummary } from './store.ts';
 
 export const MEETING_SUMMARIZE = 'meeting.summarize';
 
@@ -69,7 +69,8 @@ export function summarizeTask(deps: {
       await ensureSelfParticipant(tx, workspaceId, meetingId);
       // Speaker names from Meet's signal before the first notes, so owners can be named (S3-04).
       if (reason === 'session_end') await nameLiveClusters(tx, meetingId);
-      return loadMeeting(tx, workspaceId, meetingId);
+      const loaded = await loadMeeting(tx, workspaceId, meetingId);
+      return loaded && { ...loaded, personalName: await ownerDisplayName(tx) };
     });
     if (meeting === null) return; // deleted meanwhile
     const template = payload.template ?? meeting.template;
@@ -90,8 +91,9 @@ export function summarizeTask(deps: {
     const settle = async (
       tx: WorkspaceTx,
       outcome: 'ready' | 'too_short' | 'failed' | 'stored',
+      recoveredFirstNotes = false,
     ): Promise<void> => {
-      if (reason === 'regenerate') return;
+      if (reason === 'regenerate' && !recoveredFirstNotes) return;
       const status =
         reason === 'batch'
           ? outcome === 'stored'
@@ -108,7 +110,7 @@ export function summarizeTask(deps: {
         })
         .where('id', '=', meetingId)
         .execute();
-      if (reason !== 'session_end' || outcome === 'failed') return;
+      if ((reason !== 'session_end' && !recoveredFirstNotes) || outcome === 'failed') return;
       // §9.2 step 9: retention starts once the first run settled ("immediate" never on failure).
       await scheduleAudioRetention(tx, workspaceId, meetingId, endedAt);
       // DESIGN §11.2: a folder suggestion once the first notes exist (the job checks the rest).
@@ -143,7 +145,20 @@ export function summarizeTask(deps: {
     if (reason !== 'regenerate') await setStep('summarizing');
     const hasSpeech = meeting.data.segments.some((s) => !s.echo && s.text.trim() !== '');
     if (!hasSpeech || deps.llm === null) {
-      await deps.db.inWorkspace(workspaceId, (tx) => settle(tx, hasSpeech ? 'ready' : 'too_short'));
+      await deps.db.inWorkspace(workspaceId, async (tx) => {
+        if (reason === 'regenerate') {
+          if (!(await lockMeeting(tx, meetingId))) return;
+          await storeFailedSummary(tx, {
+            workspaceId,
+            meetingId,
+            template,
+            language: meeting.summaryLanguage,
+            model: deps.llm?.model ?? 'unknown',
+          });
+          return;
+        }
+        await settle(tx, hasSpeech ? 'ready' : 'too_short');
+      });
       log.log('summary.skipped', { meetingId, reason: hasSpeech ? 'no_llm' : 'no_transcript' });
       return;
     }
@@ -164,6 +179,7 @@ export function summarizeTask(deps: {
         (error instanceof LlmHttpError && !error.retryable);
       if (!final) throw error; // the queue retries outages with backoff
       await deps.db.inWorkspace(workspaceId, async (tx) => {
+        if (!(await lockMeeting(tx, meetingId))) return;
         const spent = error instanceof GenerationFailedError ? error.counters : null;
         await storeFailedSummary(tx, {
           workspaceId,
@@ -182,11 +198,18 @@ export function summarizeTask(deps: {
     if (reason !== 'regenerate') await setStep('validating');
     const validated = validateSummary(run.output, {
       segments: meeting.data.segments,
-      participants: meeting.data.participants,
+      // The user's own profile name, only for recognising direct addresses ("Anirudh, please…")
+      // here; it is never sent to the model.
+      participants: meeting.data.participants.map((p) =>
+        p.isSelf && p.name === 'You' && meeting.personalName !== null
+          ? { ...p, name: meeting.personalName }
+          : p,
+      ),
       notes: meeting.data.notes,
       meetingDate: meeting.data.meeting.date,
     });
     const stored = await deps.db.inWorkspace(workspaceId, async (tx) => {
+      if (!(await lockMeeting(tx, meetingId))) return null;
       // A rewrite after a failed first run has nothing to compare with: it becomes the notes.
       const hasNotes =
         (await tx
@@ -207,29 +230,29 @@ export function summarizeTask(deps: {
         usage: run.usage,
       });
       // An untitled meeting takes the summary's title; a name the user gave is never replaced.
-      if (meeting.title === '' && validated.title !== '') {
+      if (
+        (reason !== 'regenerate' || firstNotes) &&
+        meeting.title === '' &&
+        validated.title !== ''
+      ) {
         await tx
           .updateTable('meetings')
           .set({ title: validated.title.slice(0, 200) })
           .where('id', '=', meetingId)
+          .where('title', '=', '')
           .execute();
       }
-      await settle(tx, 'stored');
-      if (firstNotes) {
-        await tx
-          .updateTable('meetings')
-          .set({ status: 'ready', processingStep: 'done' })
-          .where('id', '=', meetingId)
-          .where('status', '=', 'failed')
-          .execute();
-      }
+      await settle(tx, 'stored', firstNotes);
       return result;
     });
+    if (stored === null) return;
     log.log('summary.stored', {
       meetingId,
       summaryId: stored.summaryId,
       count: validated.items.length,
       unverifiedCount: validated.report.unverified,
+      // Details of notes deleted while the model ran are not stored.
+      droppedAnchorItemCount: stored.droppedAnchorItemCount,
       inputTokenCount: run.usage.inputTokens,
       attempt: run.llmCalls,
     });

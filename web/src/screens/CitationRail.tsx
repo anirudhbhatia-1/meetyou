@@ -18,6 +18,7 @@ import { useMeetingAudio } from '../lib/audio.ts';
 import { numberCitations } from '../lib/citations.ts';
 import { formatClock, formatDue, segmentLang } from '../lib/format.ts';
 import { recordingRetentionEnded } from '../lib/meeting-recording.ts';
+import { summaryConflictMessage } from '../lib/summary-conflict.ts';
 import { VideoPlayer, type PlayerHandle } from './VideoPlayer.tsx';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -212,12 +213,15 @@ export function ActionItemsCard({
   selected,
   onSelect,
   onChanged,
+  onStale,
 }: {
   summary: MeetingSummary | null;
   people: Participant[];
   selected: SummaryItem | null;
   onSelect: (item: SummaryItem, trigger: HTMLButtonElement) => void;
   onChanged: () => void;
+  /** The notes were replaced since they loaded: reload them. */
+  onStale: () => void;
 }) {
   const api = useApi();
   const analytics = useAnalytics();
@@ -231,12 +235,17 @@ export function ActionItemsCard({
     const p = people.find((x) => x.id === id);
     return p === undefined ? 'Unassigned' : p.isSelf ? 'You' : p.displayName;
   };
+  const failed = (error: unknown) => {
+    const conflict = summaryConflictMessage(error);
+    toast({ message: conflict ?? 'Couldn’t save that. Try again.' });
+    if (conflict !== null) onStale();
+  };
   const set = async (item: SummaryItem, status: 'open' | 'done'): Promise<boolean> => {
     try {
       await api.setActionItemStatus(item.id, status);
       analytics.track('action_item_status', { status });
-    } catch {
-      toast({ message: 'Couldn’t save that. Try again.' });
+    } catch (error) {
+      failed(error);
       return false;
     }
     item.status = status;
@@ -248,14 +257,11 @@ export function ActionItemsCard({
     item: SummaryItem,
     patch: { ownerParticipantId?: string | null; dueDate?: string | null },
   ) => {
-    api.editSummaryItem(item.id, patch).then(
-      (stored) => {
-        Object.assign(item, stored);
-        force((n) => n + 1);
-        onChanged();
-      },
-      () => toast({ message: 'Couldn’t save that. Try again.' }),
-    );
+    api.editSummaryItem(item.id, patch).then((stored) => {
+      Object.assign(item, stored);
+      force((n) => n + 1);
+      onChanged();
+    }, failed);
   };
   const rate = (item: SummaryItem, useful: boolean) => {
     setRated((r) => new Set(r).add(item.id));

@@ -2,7 +2,8 @@
  * Relative due dates (ARCHITECTURE §10.2 step 5, S3-02): the model keeps the spoken words in
  * `due_phrase`; code turns them into a calendar date against the meeting's local date. Only
  * unambiguous phrases resolve — "next Friday" (this week's or next week's?) stays unresolved and
- * the UI shows the words. English and common Hinglish forms.
+ * the UI shows the words, and so does "next week" or "next week Friday". English, common Hinglish
+ * and Devanagari forms; a full calendar date with its year resolves as written.
  */
 
 const WEEKDAYS: Record<string, number> = {
@@ -62,6 +63,22 @@ const MONTHS: Record<string, number> = {
   november: 10,
   dec: 11,
   december: 11,
+  जनवरी: 0,
+  फ़रवरी: 1,
+  फरवरी: 1,
+  मार्च: 2,
+  अप्रैल: 3,
+  मई: 4,
+  जून: 5,
+  जुलाई: 6,
+  अगस्त: 7,
+  सितंबर: 8,
+  सितम्बर: 8,
+  अक्टूबर: 9,
+  नवंबर: 10,
+  नवम्बर: 10,
+  दिसंबर: 11,
+  दिसम्बर: 11,
 };
 
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
@@ -105,6 +122,10 @@ function dayMonth(date: string, day: number, month: number): string | null {
   return null;
 }
 
+function calendarDate(year: string, month: number, day: string): string | null {
+  return validIsoDate(`${year}-${String(month + 1).padStart(2, '0')}-${day.padStart(2, '0')}`);
+}
+
 /**
  * Resolves a spoken deadline against the meeting's local date (YYYY-MM-DD). Null when the phrase
  * is unknown or ambiguous: the item then shows its `due_phrase` without a date.
@@ -112,7 +133,9 @@ function dayMonth(date: string, day: number, month: number): string | null {
 export function resolveDuePhrase(phrase: string | null, meetingDate: string): string | null {
   if (phrase === null || validIsoDate(meetingDate) === null) return null;
   const normalized = phrase
+    .normalize('NFC')
     .toLowerCase()
+    .replace(/[०-९]/gu, (digit) => String('०१२३४५६७८९'.indexOf(digit)))
     .replace(/[.,!?]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
@@ -125,9 +148,35 @@ export function resolveDuePhrase(phrase: string | null, meetingDate: string): st
   const endOfDay = /\b(?:eod|end of (?:the )?day)\b/g;
   const p = normalized.replace(endOfDay, ' ').replace(/\s+/g, ' ').trim();
   if (/^(?:by |at )?(?:eod|end of (?:the )?day)(?: tak)?$/.test(normalized)) return meetingDate;
-  if (p === '' || /\b(?:or|ya)\b/.test(p)) return null;
+  if (p === '' || /\b(?:or|ya)\b|(?:^| )या(?: |$)/u.test(p)) return null;
+  const explicitDates = [
+    ...p.matchAll(/\b(\d{4}-\d{2}-\d{2})\b/g),
+    ...p.matchAll(/\b(\d{1,2})[/-](\d{1,2})[/-](\d{4})\b/g),
+    ...[...p.matchAll(/\b(\d{1,2})(?:st|nd|rd|th)? ([\p{L}\p{M}]+) (\d{4})\b/gu)].filter(
+      (m) => MONTHS[m[2] ?? ''] !== undefined,
+    ),
+    ...[...p.matchAll(/(?:^| )([\p{L}\p{M}]+) (\d{1,2})(?:st|nd|rd|th)? (\d{4})\b/gu)].filter(
+      (m) => MONTHS[m[1] ?? ''] !== undefined,
+    ),
+  ];
+  if (explicitDates.length > 1) return null;
+  const explicit = explicitDates[0];
+  if (explicit?.[1] !== undefined) {
+    const [, first, second, year] = explicit;
+    if (year === undefined || second === undefined || first === undefined) {
+      return validIsoDate(explicit[1]);
+    }
+    const monthFirst = MONTHS[first];
+    if (monthFirst !== undefined) return calendarDate(year, monthFirst, second);
+    const monthSecond = MONTHS[second];
+    if (monthSecond !== undefined) return calendarDate(year, monthSecond, first);
+    const day = Number(first);
+    const month = Number(second);
+    if (day <= 12 && month <= 12 && day !== month) return null;
+    return calendarDate(year, month - 1, first);
+  }
   // Ambiguous by nature: never guessed.
-  if (/\b(next|agle|agla|agli|coming|aane wale)\s+\w+/.test(p) && !/\bnext week\b/.test(p)) {
+  if (/\b(next|agle|agla|agli|coming|aane wale)\s+\w+/.test(p)) {
     return null;
   }
   if (/\b(today|aaj|tonight)\b/.test(p)) return meetingDate;

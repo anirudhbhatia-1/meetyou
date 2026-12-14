@@ -613,7 +613,8 @@ Layout: column, gap 36, max width 1080.
 5. **Two columns** (`1.4fr / 1fr`, gap 28):
    - **Recent meetings:** H2 + "See all" → Meetings. 4 rows: title 15/500, status pill, meta
      "When · Length · People" 13 `muted`. Hover `#fafaf5`. Click → detail.
-   - **Your to-dos:** H2 + "See all" → Action items. Up to 4 open items owned by the user: checkbox +
+   - **Your to-dos:** H2 + "See all" → Action items filtered to **Assigned to me**
+     (`#/action-items/mine`, §14). Up to 4 open items owned by the user: checkbox +
      text 14 + "{due} · from {meeting}" 12 `muted`. Empty: "You're all caught up."
 
 ### 10.1 Up next and notes before the call [SPEC] (ADR-0013, 2026-11-18)
@@ -712,6 +713,9 @@ On pick: summary card fades to 35 % while the job runs; when the new version ret
 banner **"New version ready · Keep · Go back"** — the previous version stays until the user chooses
 (FR-SUM-07). User-edited items are preserved where possible (FR-SUM-08). Toast "Rewritten as {T}
 notes" after Keep. Output language changes in Settings apply on the next regenerate.
+While a new version waits for Keep / Go back, no other rewrite starts: if one is asked for anyway
+(another tab started it), toast "Keep or go back to the new version first." and the notes reload
+to show the banner.
 
 ### 12.3 Header and tabs
 - Meta: "{When} · {Length} · {People} and you" (+ " · {folder}" when filed, §11.1) + recording label ("Recording 5 days left" /
@@ -742,7 +746,10 @@ notes" after Keep. Output language changes in Settings apply on the next regener
 6. **Unverified items** [SPEC] (FR-SUM-02, FR-CIT-04): `muted` italic + unverified chip (§6.14);
    never a citation chip.
 7. **Inline edit** [SPEC] (FR-SUM-08): hover an AI bullet → pencil; edit in place; saved items show a
-   small "edited" label.
+   small "edited" label. Editing an item of notes that were replaced since the page loaded them
+   (a Keep elsewhere): toast "These notes changed. Showing the latest version." and the notes reload,
+   so the next edit is on the current version. The same applies to the action items' done, owner
+   and due changes (§12.6, §14, Home).
 8. **Feedback** [SPEC] (FR-SUM-09): "Were these notes useful?" **Yes** / **No** (secondary, 32 px);
    No opens an optional comment field. Per-action-item Yes/No on hover.
 
@@ -892,11 +899,22 @@ text sent · **Export** (.txt). Read-only.
 
 - H1 "Action items" + "Everything people agreed to do, from all your meetings. Tick it off when it's
   done."
-- Segmented **Open / Done / All** (default Open).
+- Controls row (`page-head`: space-between, wraps): Segmented **Open / Done / All** (default Open)
+  and an **assignee filter**: a native select styled as the compact input (§6.6, 36 px; auto width;
+  on phones its own full-width row at 44 px), `aria-label="Filter by assignee"`. Options:
+  **Everyone** (default) · **Assigned to me** · **Unassigned** · group **Participants** with the
+  people who own an item in a list loaded on this visit (A–Z by display name). "Assigned to me" uses
+  the recording's own lane, not the display name.
+- Route: `#/action-items` opens with Everyone; `#/action-items/mine` (Home "See all", §10) opens with
+  Assigned to me. The status and "Assigned to me" are filtered by the server
+  (`GET /v1/action-items?status=&owner=me`); Unassigned and a named person narrow that list in the page.
 - Rows (padding 16/20): checkbox 24 · task 15 · link "{owner} · from {meeting}" (13 `muted` → hover
-  `olive`; opens the meeting) · due (13 `ink-3`, tabular, right).
-- Check → toast "Marked done" + Undo. Empty: Open "Nothing left to do. Nice." · Done "Nothing ticked
-  off yet."
+  `olive`; opens the meeting; {owner} is "You", the person's name, or "Unassigned") · due (13
+  `ink-3`, tabular, right).
+- Check → toast "Marked done" + Undo. An item whose notes were replaced since the list loaded:
+  toast "These notes changed. Showing the latest version." and the list and count reload (§12.4).
+  Empty: Open with Everyone "Nothing left to do. Nice." · Done with Everyone "Nothing ticked off
+  yet." · All, or any assignee other than Everyone, "No matching action items."
 - Sidebar count = open items owned by anyone in the user's meetings; Home "Your to-dos" = open items
   owned by the user.
 
@@ -1165,7 +1183,7 @@ Sentence case everywhere. All strings in an i18n resource file from day one; Hin
 | Unverified | "Not found in the transcript" |
 | Share | "Share notes" · "Nothing is sent automatically. Copy it and paste into Slack, WhatsApp or email." · Include times · Download file · Copy |
 | Privacy card | "Private by default" · "No bot joins your calls. Audio and video are deleted after 7 days." (follows setting) |
-| Toasts | "Switched to data saver to keep audio smooth." · "Marked done" · "Meeting deleted" · "Renamed" · "Rewritten as {T} notes" · "Copied as Markdown" / "Copied as plain text" · "Downloaded" · "Posted in Meet chat" · "Paused — nothing is being recorded" · "Recording resumed" · "Notes ready: {title}" · "Back online — catching up" |
+| Toasts | "Switched to data saver to keep audio smooth." · "Marked done" · "Meeting deleted" · "Renamed" · "Rewritten as {T} notes" · "Keep or go back to the new version first." · "These notes changed. Showing the latest version." · "Copied as Markdown" / "Copied as plain text" · "Downloaded" · "Posted in Meet chat" · "Paused — nothing is being recorded" · "Recording resumed" · "Notes ready: {title}" · "Back online — catching up" |
 | Destructive | "Delete this meeting?" · "Delete your account?" · "Stop and delete?" (bodies in §9, §13, §15) |
 
 ---

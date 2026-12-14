@@ -9,6 +9,7 @@ import {
 } from './auth.ts';
 import { createHttpApi } from './http.ts';
 import { meetings, summaries } from './fixtures.ts';
+import { SummaryConflictError } from './types.ts';
 import { toNotesDoc } from '../lib/notes-doc.ts';
 
 const json = (status: number, body: unknown) =>
@@ -242,5 +243,31 @@ describe('calendar consent (ADR-0013)', () => {
         takeCalendarCallback(new URL(`https://web.example/calendar/callback?${query}`)),
       ).toBeNull();
     }
+  });
+});
+
+describe('notes conflicts (DESIGN §12.2, §14)', () => {
+  const api = (status: number, body: unknown) =>
+    createHttpApi(
+      new WebAuth({
+        fetch: async (input) =>
+          String(input) === '/v1/auth/refresh' ? json(200, token('t')) : json(status, body),
+      }),
+    );
+  const conflict = (code: string) => ({ error: { code, message: 'conflict', retryable: false } });
+
+  it('names a pending rewrite and a replaced version, and leaves other 409s as errors', async () => {
+    await expect(
+      api(409, conflict('pending_summary')).regenerateSummary('m', 'general'),
+    ).rejects.toEqual(new SummaryConflictError('pending_summary'));
+    await expect(
+      api(409, conflict('stale_summary')).setActionItemStatus('i', 'done'),
+    ).rejects.toBeInstanceOf(SummaryConflictError);
+    await expect(
+      api(409, conflict('stale_summary')).editSummaryItem('i', { text: 'x' }),
+    ).rejects.toMatchObject({ code: 'stale_summary' });
+    const other = api(409, conflict('not_finished')).regenerateSummary('m', 'general');
+    await expect(other).rejects.toThrow('regenerate failed (409)');
+    await expect(other).rejects.not.toBeInstanceOf(SummaryConflictError);
   });
 });

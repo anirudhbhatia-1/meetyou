@@ -80,7 +80,7 @@ export interface ActionItemRow {
   item: SummaryItem;
   meetingId: string;
   meetingTitle: string;
-  ownerName: string;
+  ownerName: string | null;
   ownedBySelf: boolean;
 }
 
@@ -96,6 +96,21 @@ export type FolderSaveError = 'exists' | 'invalid' | 'too_many' | 'failed';
 export type FolderSaveResult = { ok: true; folder: Folder } | { ok: false; error: FolderSaveError };
 
 /** What the library screens need from the API (ARCHITECTURE §12.1, DESIGN §17). */
+/**
+ * A 409 from the notes endpoints that the page resolves itself (DESIGN §12.2, §14): a rewrite
+ * still waits for Keep / Go back (`pending_summary`), or the item belongs to notes that were
+ * replaced since the page loaded them (`stale_summary`).
+ */
+export class SummaryConflictError extends Error {
+  readonly code: 'pending_summary' | 'stale_summary';
+
+  constructor(code: 'pending_summary' | 'stale_summary') {
+    super(code);
+    this.name = 'SummaryConflictError';
+    this.code = code;
+  }
+}
+
 export interface LibraryApi {
   me(): Promise<{ firstName: string; name: string; email: string }>;
   /** DESIGN §15 (S4-12): every change saves at once; returns what the server stored. */
@@ -159,7 +174,7 @@ export interface LibraryApi {
   getSummary(id: string): Promise<MeetingSummary | null>;
   getSegments(id: string): Promise<Segment[]>;
   getParticipants(id: string): Promise<Participant[]>;
-  listActionItems(status: 'open' | 'done' | 'all'): Promise<ActionItemRow[]>;
+  listActionItems(status: 'open' | 'done' | 'all', owner?: 'me'): Promise<ActionItemRow[]>;
   setActionItemStatus(id: string, status: 'open' | 'done'): Promise<void>;
   /** Signed playback URL of the finalized video (DESIGN §6.19); null until it is ready. */
   getVideo(

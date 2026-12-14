@@ -8,7 +8,7 @@ export type Route =
   | { screen: 'home' }
   | { screen: 'meetings' }
   | { screen: 'detail'; meetingId: string; tab: DetailTab }
-  | { screen: 'actions' }
+  | { screen: 'actions'; owner?: 'me' }
   | { screen: 'settings' }
   /** Product landing page: shown signed out at `/`, and to signed-in users at `#/welcome`. */
   | { screen: 'welcome' }
@@ -35,7 +35,7 @@ export function parseRoute(hash: string): Route {
       };
     }
     case 'action-items':
-      return { screen: 'actions' };
+      return parts[1] === 'mine' ? { screen: 'actions', owner: 'me' } : { screen: 'actions' };
     case 'settings':
       return { screen: 'settings' };
     case 'welcome':
@@ -56,7 +56,7 @@ export function href(route: Route): string {
     case 'detail':
       return `#/meetings/${encodeURIComponent(route.meetingId)}${route.tab === 'notes' ? '' : `/${route.tab}`}`;
     case 'actions':
-      return '#/action-items';
+      return route.owner === 'me' ? '#/action-items/mine' : '#/action-items';
     case 'settings':
       return '#/settings';
     case 'welcome':

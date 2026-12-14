@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { createMockApi } from '../api/mock.ts';
+import { SummaryConflictError } from '../api/types.ts';
 import { numberCitations } from './citations.ts';
 import {
   segmentLang,
@@ -13,6 +14,11 @@ import {
   recordingLabel,
 } from './format.ts';
 import { href, parseRoute } from './router.ts';
+import {
+  PENDING_REWRITE_MESSAGE,
+  STALE_NOTES_MESSAGE,
+  summaryConflictMessage,
+} from './summary-conflict.ts';
 
 describe('format (DESIGN §10–§14)', () => {
   it('greets by time of day', () => {
@@ -97,6 +103,7 @@ describe('router', () => {
       '#/meetings/mtg_1/transcript',
       '#/meetings/mtg_1/ask',
       '#/action-items',
+      '#/action-items/mine',
       '#/settings',
       '#/welcome',
     ]) {
@@ -139,6 +146,15 @@ describe('mock API and citations', () => {
     await api.setActionItemStatus('itm_9', 'done');
     expect((await api.listActionItems('open')).length).toBe(before - 1);
   });
+
+  it('lists only self-owned action items for the personal view', async () => {
+    const api = createMockApi({ latencyMs: 0 });
+    const everyone = await api.listActionItems('all');
+    const mine = await api.listActionItems('all', 'me');
+    expect(mine.map((row) => row.item.id)).toContain('itm_9');
+    expect(mine).toEqual(everyone.filter((row) => row.ownedBySelf));
+    expect(mine.length).toBeLessThan(everyone.length);
+  });
 });
 
 describe('Ask this meeting (mock API, DESIGN §12.7)', () => {
@@ -160,5 +176,25 @@ describe('Ask this meeting (mock API, DESIGN §12.7)', () => {
     ]);
     expect(history?.usage).toMatchObject({ usedLastHour: 3, perHour: 30 });
     expect((await api.listQuestions('mtg_standup'))?.items).toEqual([]);
+  });
+});
+
+describe('notes conflicts (DESIGN §12.2, §14)', () => {
+  it('refuses a second rewrite while one waits for Keep / Go back, like the API', async () => {
+    const api = createMockApi({ latencyMs: 0 });
+    await api.regenerateSummary('mtg_q4_launch', 'standup');
+    await expect(api.regenerateSummary('mtg_q4_launch', 'general')).rejects.toEqual(
+      new SummaryConflictError('pending_summary'),
+    );
+  });
+
+  it('turns each conflict into its toast and leaves other errors to the caller', () => {
+    expect(summaryConflictMessage(new SummaryConflictError('pending_summary'))).toBe(
+      PENDING_REWRITE_MESSAGE,
+    );
+    expect(summaryConflictMessage(new SummaryConflictError('stale_summary'))).toBe(
+      STALE_NOTES_MESSAGE,
+    );
+    expect(summaryConflictMessage(new Error('item update failed (409)'))).toBeNull();
   });
 });

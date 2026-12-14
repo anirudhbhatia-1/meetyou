@@ -9,9 +9,9 @@ import {
 } from '@meetyou/providers';
 import { describe, expect, it } from 'vitest';
 
-import { chunkSegments } from './chunk.ts';
+import { chunkSegments, estimateTokens } from './chunk.ts';
 import { summarySegments, type SummaryInput } from './input.ts';
-import { asData, clock, inputBlock, PROMPT_VERSION, systemPrompt } from './prompt.ts';
+import { asData, clock, inputBlock, PROMPT_VERSION, segmentLine, systemPrompt } from './prompt.ts';
 import { GenerationFailedError } from './generate.ts';
 import { summarize } from './summarize.ts';
 import { TEMPLATES } from './templates.ts';
@@ -224,14 +224,101 @@ describe('summarize (S3-01)', () => {
     expect(llm.requests.at(-1)?.input).toContain('<partial_summaries>');
     expect(llm.requests.at(-1)?.system).toContain('Merge them into one summary');
   });
+
+  it('limits partial and merged citations to the evidence each generation saw', async () => {
+    const input = standupInput();
+    const windows = chunkSegments(input.segments, 40, 2_000);
+    const firstId = windows[0]?.[0]?.id ?? '';
+    const lastId = windows.at(-1)?.at(-1)?.id ?? '';
+    expect(firstId).not.toBe(lastId);
+    const llm = fakeLlm([
+      validOutput(lastId),
+      ...windows.slice(1).map(() => validOutput(firstId)),
+      validOutput(lastId),
+    ]);
+    const run = await summarize(input, llm, {
+      chunkThresholdTokens: 10,
+      chunkTokens: 40,
+      overlapMs: 2_000,
+    });
+    expect(llm.requests.at(-1)?.input).not.toContain(lastId);
+    expect(run.output.action_items[0]?.segment_ids).toEqual([]);
+  });
+
+  it('preserves valid evidence from the earliest and latest windows', async () => {
+    const input = standupInput();
+    const windows = chunkSegments(input.segments, 40, 2_000);
+    const firstId = windows[0]?.[0]?.id ?? '';
+    const lastId = windows.at(-1)?.at(-1)?.id ?? '';
+    expect(firstId).not.toBe(lastId);
+    const parts = windows.map((window) => validOutput(window.at(-1)?.id ?? ''));
+    parts[0] = validOutput(firstId);
+    const merged = {
+      ...validOutput(firstId),
+      decisions: [
+        { text: 'First decision', segment_ids: [firstId] },
+        { text: 'Last decision', segment_ids: [lastId] },
+      ],
+    };
+    const llm = fakeLlm([...parts, merged]);
+    const run = await summarize(input, llm, {
+      chunkThresholdTokens: 10,
+      chunkTokens: 40,
+      overlapMs: 2_000,
+    });
+    expect(run.output.decisions).toEqual(merged.decisions);
+  });
 });
 
 describe('chunking', () => {
-  it('repeats the overlap at the start of the next part', () => {
-    const segments = summarySegments(standupSegments(), 'Aman');
-    const windows = chunkSegments(segments, 40, 10_000);
-    const [a, b] = windows;
+  const cost = (segment: SummaryInput['segments'][number]) =>
+    estimateTokens(segmentLine(segment)) + 1;
+
+  it('repeats the recent suffix when space is available at the start of the next part', () => {
+    const segments = standupInput().segments.map((segment, i) => ({
+      ...segment,
+      startMs: i * 1_000,
+      endMs: i * 1_000 + 500,
+      text: 'Some words.',
+      speaker: 'Aman',
+    }));
+    const budget = Math.max(...segments.map(cost)) * 2;
+    const [a, b] = chunkSegments(segments, budget, 2_000);
     expect(b?.[0]?.id).toBe(a?.at(-1)?.id);
+    expect(b?.[1]?.id).toBe(segments[2]?.id);
+  });
+
+  it('bounds dense overlap while keeping every source segment in order', () => {
+    const segments = Array.from({ length: 100 }, () => ({
+      id: `seg_${newUlid()}`,
+      startMs: 0,
+      endMs: 200,
+      text: 'Same length.',
+      speaker: 'Aman',
+      echo: false,
+    }));
+    const budget = Math.max(...segments.map(cost)) * 4;
+    const windows = chunkSegments(segments, budget, 60_000);
+    // First window contributes four source segments, then each contributes two.
+    expect(windows).toHaveLength(49);
+    expect(windows[1]?.slice(0, 2)).toEqual(segments.slice(2, 4));
+    expect(
+      windows.every((window) => window.reduce((total, s) => total + cost(s), 0) <= budget),
+    ).toBe(true);
+    expect([...new Set(windows.flat())]).toEqual(segments);
+    expect(windows[0]?.[0]).toBe(segments[0]);
+    expect(windows.at(-1)?.at(-1)).toBe(segments.at(-1));
+  });
+
+  it('puts a segment larger than the budget in a window by itself', () => {
+    const segments = standupInput()
+      .segments.slice(0, 3)
+      .map((segment, i) => ({
+        ...segment,
+        text: i === 1 ? 'Long segment. '.repeat(100) : 'Short line.',
+      }));
+    const windows = chunkSegments(segments, 60, 60_000);
+    expect(windows).toEqual(segments.map((s) => [s]));
   });
 });
 

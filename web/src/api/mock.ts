@@ -9,15 +9,16 @@ import {
   segments,
   summaries,
 } from './fixtures.ts';
-import type {
-  ActionItemRow,
-  ExportView,
-  FolderSaveResult,
-  LibraryApi,
-  MeetingFilter,
-  MeetingQuestion,
-  MeetingSummary,
-  UserSettings,
+import {
+  SummaryConflictError,
+  type ActionItemRow,
+  type ExportView,
+  type FolderSaveResult,
+  type LibraryApi,
+  type MeetingFilter,
+  type MeetingQuestion,
+  type MeetingSummary,
+  type UserSettings,
 } from './types.ts';
 
 /**
@@ -125,10 +126,10 @@ export function createMockApi(options: { latencyMs?: number } = {}): LibraryApi 
   };
 
   const ownerName = (meetingId: string, ownerId: string | null) => {
-    if (ownerId === null) return { name: 'Unassigned', self: false };
+    if (ownerId === null) return { name: null, self: false };
     const p = participants[meetingId]?.find((x) => x.id === ownerId);
     return {
-      name: p === undefined ? 'Unassigned' : p.isSelf ? 'You' : p.displayName,
+      name: p?.displayName ?? null,
       self: p?.isSelf ?? false,
     };
   };
@@ -258,12 +259,14 @@ export function createMockApi(options: { latencyMs?: number } = {}): LibraryApi 
     getSummary: (id) => wait(summaries[id] ?? null),
     getSegments: (id) => wait(segments[id] ?? []),
     getParticipants: (id) => wait(participants[id] ?? []),
-    listActionItems: (status) => {
+    listActionItems: (status, ownerFilter) => {
       const rows: ActionItemRow[] = [];
       for (const meeting of meetings) {
+        if (deleted.has(meeting.id)) continue;
         for (const item of summaries[meeting.id]?.actionItems ?? []) {
           if (status !== 'all' && item.status !== status) continue;
           const owner = ownerName(meeting.id, item.ownerParticipantId);
+          if (ownerFilter === 'me' && !owner.self) continue;
           rows.push({
             item,
             meetingId: meeting.id,
@@ -285,6 +288,10 @@ export function createMockApi(options: { latencyMs?: number } = {}): LibraryApi 
     regenerateSummary: (id, template) => {
       // Mock rule: the "rewrite" is the same notes under another template, ready at once.
       const current = summaries[id];
+      // Like the API: one rewrite at a time, until the user keeps it or goes back.
+      if (current?.candidate != null) {
+        return Promise.reject(new SummaryConflictError('pending_summary'));
+      }
       if (current !== undefined) {
         candidates.set(id, {
           ...structuredClone(current),

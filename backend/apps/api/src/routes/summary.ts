@@ -13,7 +13,7 @@ import {
   type SummaryVersion,
 } from '@meetyou/contracts';
 import type { WorkspaceTx } from '@meetyou/db';
-import { acceptSummary, summarizeJob, summarizeJobKey } from '@meetyou/pipeline';
+import { acceptSummary, lockMeeting, summarizeJob, summarizeJobKey } from '@meetyou/pipeline';
 import { enqueue } from '@meetyou/queue';
 import { sql } from 'kysely';
 
@@ -56,6 +56,26 @@ function dateOnly(value: string | Date | null): string | null {
   return value instanceof Date ? value.toISOString().slice(0, 10) : value.slice(0, 10);
 }
 
+// All three views open the same first source, even after an edit.
+async function citationsOf(tx: WorkspaceTx, ids: string[]): Promise<Map<string, string[]>> {
+  const byItem = new Map<string, string[]>();
+  if (!ids.length) return byItem;
+  const rows = await tx
+    .selectFrom('citations as c')
+    .innerJoin('transcriptSegments as s', 's.id', 'c.segmentId')
+    .select(['c.summaryItemId', 'c.segmentId'])
+    .where('c.summaryItemId', 'in', ids)
+    .orderBy('s.startMs')
+    .orderBy('s.id')
+    .execute();
+  for (const row of rows) {
+    const group = byItem.get(row.summaryItemId);
+    if (group) group.push(row.segmentId);
+    else byItem.set(row.summaryItemId, [row.segmentId]);
+  }
+  return byItem;
+}
+
 /** Items with their citations, in display order. */
 async function itemsOf(tx: WorkspaceTx, summaryIds: string[]): Promise<Map<string, SummaryItem[]>> {
   const result = new Map<string, SummaryItem[]>(summaryIds.map((id) => [id, []]));
@@ -78,22 +98,10 @@ async function itemsOf(tx: WorkspaceTx, summaryIds: string[]): Promise<Map<strin
     .where('summaryId', 'in', summaryIds)
     .orderBy('order', 'asc')
     .execute();
-  const cites = rows.length
-    ? await tx
-        .selectFrom('citations as c')
-        .innerJoin('transcriptSegments as s', 's.id', 'c.segmentId')
-        .select(['c.summaryItemId', 'c.segmentId', 's.startMs'])
-        .where(
-          'c.summaryItemId',
-          'in',
-          rows.map((r) => r.id),
-        )
-        .orderBy('s.startMs', 'asc')
-        .execute()
-    : [];
-  const byItem = new Map<string, string[]>();
-  for (const c of cites)
-    byItem.set(c.summaryItemId, [...(byItem.get(c.summaryItemId) ?? []), c.segmentId]);
+  const byItem = await citationsOf(
+    tx,
+    rows.map((r) => r.id),
+  );
   for (const r of rows) {
     result.get(r.summaryId)?.push(toItem(r as ItemRow, byItem.get(r.id) ?? []));
   }
@@ -124,6 +132,17 @@ async function meetingExists(tx: WorkspaceTx, meetingId: string): Promise<boolea
     .where('deletedAt', 'is', null)
     .executeTakeFirst();
   return row !== undefined;
+}
+
+// Only the latest ready version can be the candidate shown by GET.
+function latestReady(tx: WorkspaceTx, meetingId: string) {
+  return tx
+    .selectFrom('summaries')
+    .select(['id', 'version', 'accepted'])
+    .where('meetingId', '=', meetingId)
+    .where('status', '=', 'ready')
+    .orderBy('version', 'desc')
+    .executeTakeFirst();
 }
 
 const SETTLED: ReadonlySet<string> = new Set(['ready', 'updated', 'failed', 'too_short']);
@@ -235,11 +254,15 @@ export const summaryRoutes: FastifyPluginAsync<{ pollMs?: number; streamMs?: num
           .select('status')
           .where('id', '=', meetingId)
           .where('deletedAt', 'is', null)
+          .forUpdate()
           .executeTakeFirst();
         if (meeting === undefined) return false;
         // Rewrites start from finished notes; the first run is still in charge until then.
         if (!SETTLED.has(meeting.status)) {
           throw new ConflictError('the notes are still being written', 'not_finished');
+        }
+        if ((await latestReady(tx, meetingId))?.accepted === false) {
+          throw new ConflictError('keep or discard the pending version first', 'pending_summary');
         }
         await enqueue(
           tx,
@@ -271,14 +294,9 @@ export const summaryRoutes: FastifyPluginAsync<{ pollMs?: number; streamMs?: num
         const body = SummaryVersionRequest.safeParse(request.body);
         if (!body.success) throw new BadRequestError('version required', 'invalid_version');
         const done = await inWorkspace(async (tx) => {
-          const target = await tx
-            .selectFrom('summaries')
-            .select(['id', 'status'])
-            .where('meetingId', '=', meetingId)
-            .where('version', '=', body.data.version)
-            .where('accepted', '=', false)
-            .executeTakeFirst();
-          if (target === undefined || target.status !== 'ready') return false;
+          if (!(await lockMeeting(tx, meetingId))) return false;
+          const target = await latestReady(tx, meetingId);
+          if (!target || target.accepted || target.version !== body.data.version) return false;
           if (action === 'discard') {
             await tx.deleteFrom('summaries').where('id', '=', target.id).execute();
             return true;
@@ -306,11 +324,19 @@ export const summaryRoutes: FastifyPluginAsync<{ pollMs?: number; streamMs?: num
         const row = await tx
           .selectFrom('summaryItems as i')
           .innerJoin('meetings as m', 'm.id', 'i.meetingId')
-          .select(['i.id', 'i.meetingId', 'i.kind'])
+          .select(['i.id', 'i.meetingId', 'i.kind', 'i.summaryId'])
           .where('i.id', '=', itemId)
           .where('m.deletedAt', 'is', null)
           .executeTakeFirst();
         if (row === undefined) return null;
+        if (!(await lockMeeting(tx, row.meetingId))) return null;
+        const current = await tx
+          .selectFrom('summaries')
+          .select('id')
+          .where('id', '=', row.summaryId)
+          .where('accepted', '=', true)
+          .executeTakeFirst();
+        if (!current) throw new ConflictError('the notes have changed', 'stale_summary');
         const actionOnly =
           patch.status !== undefined ||
           patch.ownerParticipantId !== undefined ||
@@ -339,7 +365,9 @@ export const summaryRoutes: FastifyPluginAsync<{ pollMs?: number; streamMs?: num
             ...(patch.ownerParticipantId !== undefined
               ? { ownerParticipantId: patch.ownerParticipantId, userEdited: true }
               : {}),
-            ...(patch.dueDate !== undefined ? { dueDate: patch.dueDate, userEdited: true } : {}),
+            ...(patch.dueDate !== undefined
+              ? { dueDate: patch.dueDate, duePhrase: null, userEdited: true }
+              : {}),
             ...(patch.status !== undefined
               ? { status: patch.status, completedAt: patch.status === 'done' ? new Date() : null }
               : {}),
@@ -362,15 +390,8 @@ export const summaryRoutes: FastifyPluginAsync<{ pollMs?: number; streamMs?: num
           ])
           .where('id', '=', itemId)
           .executeTakeFirstOrThrow();
-        const cites = await tx
-          .selectFrom('citations')
-          .select('segmentId')
-          .where('summaryItemId', '=', itemId)
-          .execute();
-        return toItem(
-          updated as ItemRow,
-          cites.map((c) => c.segmentId),
-        );
+        const cites = await citationsOf(tx, [itemId]);
+        return toItem(updated as ItemRow, cites.get(itemId) ?? []);
       });
       if (item === null) throw new NotFoundError(`Item ${itemId} not found`);
       return reply.send(item);
@@ -468,22 +489,12 @@ export const summaryRoutes: FastifyPluginAsync<{ pollMs?: number; streamMs?: num
           .limit(limit + 1)
           .execute();
         const pageRows = rows.slice(0, limit);
-        const cites = pageRows.length
-          ? await tx
-              .selectFrom('citations')
-              .select(['summaryItemId', 'segmentId'])
-              .where(
-                'summaryItemId',
-                'in',
-                pageRows.map((r) => r.id),
-              )
-              .execute()
-          : [];
+        const cites = await citationsOf(
+          tx,
+          pageRows.map((r) => r.id),
+        );
         const items: ActionItem[] = pageRows.map((r) => ({
-          ...toItem(
-            r as ItemRow,
-            cites.filter((c) => c.summaryItemId === r.id).map((c) => c.segmentId),
-          ),
+          ...toItem(r as ItemRow, cites.get(r.id) ?? []),
           meetingId: r.meetingId,
           meetingTitle: r.meetingTitle,
           meetingStartedAt: r.meetingStartedAt.toISOString(),

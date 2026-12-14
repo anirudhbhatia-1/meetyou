@@ -6,7 +6,7 @@ pointer to where the full detail lives — the linked document stays the source 
 
 | Field | Value |
 |---|---|
-| Last updated | 2026-12-14 (Anirudh, Claude Code, QA fixes for audio recovery) |
+| Last updated | 2026-12-14 (Anirudh, Claude Code, QA fixes for notes and action items) |
 | Updated by | Anirudh (Claude Code) |
 | Repository | [anirudhbhatia-1/meetyou](https://github.com/anirudhbhatia-1/meetyou) — branches `main`, `anirudh`, `Gauravbro` |
 | Current stage | **Stage 4** complete in code; 2026-11-09 audit fixes landed; Stage-5 hardening planned (AUDIT §4); real Chrome/Meet checks pending (§7) |
@@ -208,6 +208,48 @@ Gaurav's S3-07..S3-11 — Gaurav should not start them).** **Stage 4 is complete
 ## 9. Session log
 
 Newest first. One entry per working session (either person).
+
+### 2026-12-14 — Anirudh (Claude Code) — QA fixes for notes and action items
+
+Fixes on top of the uncommitted P1 change below (nothing committed). **Owners:** `resolveOwner`
+no longer needs the cited line to match a sentence grammar. The model's owner is kept when that
+participant is the unambiguous speaker of a cited statement about the task, or the only
+participant named in one, and nothing cited contradicts it (a direct request to someone else,
+which wins; another speaker taking the task in the first person; a statement addressed to someone
+else; a task that names its own owner, the g08 injection pattern). Negated and reported statements,
+shared first names and display names on the user's lane still never assign. QA's 16 ordinary
+sentences: 6 kept their owner before, 16 after, none wrong. An owner the lines do not settle is
+now only unassigned, not flagged Unverified (as before the P1 change); unsupported deadlines and
+numbers still flag. The summary-eval gate still passes (owner accuracy 1, injection failures 0).
+**Owner name:** owner validation takes the user's current Google display name from `users` (the
+workspace name is only the first sign-in's copy). **Stored summaries** count details whose note
+was deleted during generation (`droppedAnchorItemCount` on `summary.stored`). **Action items:** the
+page asks the server for the status and `owner=me` again instead of downloading every item; the
+assignee filter's inline style moved to `.actions-owner` (full width, 44 px on phones), and DESIGN
+§10/§14 now describe it, its options, empty texts and `#/action-items/mine`. **Conflicts:** the web
+app handles 409 `pending_summary` (toast "Keep or go back to the new version first.", notes reload
+to show the banner) and `stale_summary` (toast "These notes changed. Showing the latest version.",
+notes or list reload); both strings are in DESIGN §12.2, §12.4, §14 and §21. `due-date.ts` header
+now names "next week" and Devanagari forms; no dead code found.
+
+`pnpm check` passed (Postgres tests skipped without `TEST_PG_URL`). Unverified: owner rules on live
+model output and real meetings, the conflict toasts and the assignee filter in a real browser
+(web tests render statically), and the `users` read under real Postgres RLS (tested on PGlite).
+
+### 2026-12-14 — Anirudh (Codex) — P1 notes, summaries and action items
+
+Anirudh approved the S2-09 bulk note sync fix. Updates retain note IDs and summary links.
+If a note disappears during generation, its details are skipped. Missing citation rows flag
+the affected item. Summary, edit and action-list responses return evidence in time order.
+Long meetings use bounded overlap, and citations must be available to the generation step.
+Generated owners and deadlines require cited evidence. Manual date changes clear old wording.
+
+Keep and Go back check the latest ready candidate under the meeting lock. Edits to superseded
+items are rejected. Regeneration preserves edits on unambiguous evidence matches and transfers
+action progress conservatively. The single userEdited flag means action fields transfer together.
+The first successful retry schedules normal follow-up work. The v1 prompt and schema are unchanged.
+Still pending are live model completeness checks, real Postgres concurrency and browser testing.
+Failed rewrites with existing notes can still take the web polling timeout to surface.
 
 ### 2026-12-14 — Anirudh (Claude Code) — QA fixes for audio recovery
 
