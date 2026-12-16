@@ -5,7 +5,10 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   exportProblemLogger,
   meetingParent,
+  parseOtlpHeaders,
   recordSpan,
+  resolveOtlpConfig,
+  resolveTracingTarget,
   startTracing,
   traced,
   type TracingHandle,
@@ -77,12 +80,105 @@ describe('spans', () => {
   });
 });
 
-describe('startTracing', () => {
-  it('stays off outside Cloud Run and when TRACING=off', async () => {
+describe('OTLP resolution and startTracing', () => {
+  it('stays off without OTLP or Cloud Run env, and when TRACING=off', () => {
     expect(startTracing('api', {}).enabled).toBe(false);
     expect(startTracing('api', { K_SERVICE: 'meetyou-staging-api', TRACING: 'off' }).enabled).toBe(
       false,
     );
+    expect(
+      startTracing('api', {
+        OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: 'https://otel.example.com/v1/traces',
+        TRACING: 'off',
+      }).enabled,
+    ).toBe(false);
+    expect(startTracing('api', { OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: '   ' }).enabled).toBe(false);
+  });
+
+  it('parses OTLP headers safely, keeping base64 padding and percent-decoding values', () => {
+    expect(parseOtlpHeaders(undefined)).toEqual({});
+    expect(parseOtlpHeaders('   ')).toEqual({});
+    expect(
+      parseOtlpHeaders('Authorization=Bearer%20tok%3D%3D, x-api-key = secret== , badpair'),
+    ).toEqual({
+      Authorization: 'Bearer tok==',
+      'x-api-key': 'secret==',
+    });
+    expect(parseOtlpHeaders('x-raw=abc%ZZ,__proto__=ignored')).toEqual({ 'x-raw': 'abc%ZZ' });
+  });
+
+  it('resolves generic vs traces-specific endpoints and headers cleanly', () => {
+    expect(resolveOtlpConfig({})).toBeNull();
+    expect(
+      resolveOtlpConfig({ OTEL_EXPORTER_OTLP_ENDPOINT: 'https://otel.example.com:4318' }),
+    ).toEqual({
+      url: 'https://otel.example.com:4318/v1/traces',
+      headers: {},
+    });
+    expect(
+      resolveOtlpConfig({ OTEL_EXPORTER_OTLP_ENDPOINT: 'https://otel.example.com/collector/' }),
+    ).toEqual({
+      url: 'https://otel.example.com/collector/v1/traces',
+      headers: {},
+    });
+    expect(
+      resolveOtlpConfig({
+        OTEL_EXPORTER_OTLP_ENDPOINT: 'https://otel.example.com/v1/traces/',
+      }),
+    ).toEqual({
+      url: 'https://otel.example.com/v1/traces',
+      headers: {},
+    });
+    expect(
+      resolveOtlpConfig({
+        OTEL_EXPORTER_OTLP_ENDPOINT: 'https://base.example.com',
+        OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: 'https://ingest.example.com/custom/traces',
+        OTEL_EXPORTER_OTLP_HEADERS: 'Authorization=Basic%20old,x-env=staging',
+        OTEL_EXPORTER_OTLP_TRACES_HEADERS: 'Authorization=Bearer%20new%3D%3D',
+      }),
+    ).toEqual({
+      url: 'https://ingest.example.com/custom/traces',
+      headers: {
+        Authorization: 'Bearer new==',
+        'x-env': 'staging',
+      },
+    });
+  });
+
+  it('rejects invalid or non-HTTP OTLP endpoints without leaking URL contents', () => {
+    expect(() => resolveOtlpConfig({ OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: 'not a url' })).toThrow(
+      /valid HTTP or HTTPS URL/,
+    );
+    expect(() =>
+      resolveOtlpConfig({ OTEL_EXPORTER_OTLP_ENDPOINT: 'ftp://secret-host.example.com' }),
+    ).toThrow(/http: or https:/);
+  });
+
+  it('selects OTLP target on Azure/generic hosts and GCP target on Cloud Run', () => {
+    expect(resolveTracingTarget({ K_SERVICE: 'meetyou-staging-api' })).toEqual({ kind: 'gcp' });
+    expect(resolveTracingTarget({ CLOUD_RUN_JOB: 'meetyou-staging-worker' })).toEqual({
+      kind: 'gcp',
+    });
+    expect(
+      resolveTracingTarget({
+        K_SERVICE: 'meetyou-staging-api',
+        OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: 'https://otel.example.com/v1/traces',
+      }),
+    ).toEqual({
+      kind: 'otlp',
+      url: 'https://otel.example.com/v1/traces',
+      headers: {},
+    });
+  });
+
+  it('starts and cleanly shuts down tracing with vendor-neutral OTLP env vars', async () => {
+    const handle = startTracing('api', {
+      OTEL_EXPORTER_OTLP_ENDPOINT: 'http://127.0.0.1:4318',
+      OTEL_EXPORTER_OTLP_HEADERS: 'x-token=test-secret',
+      TRACE_SAMPLE_RATIO: '0.5',
+    });
+    expect(handle.enabled).toBe(true);
+    await handle.shutdown();
   });
 });
 

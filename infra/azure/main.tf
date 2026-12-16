@@ -75,8 +75,10 @@ locals {
   # Names in Key Vault, and the Container Apps secret names that reference them.
   # calendar-token-keys (ADR-0013): create it in Key Vault before `terraform apply`, or the api
   # and worker revisions fail to resolve the reference (STAGING_SETUP A.11).
-  manual_secrets = ["deepgram-api-key", "gemini-api-key", "auth-signing-jwks", "google-client-secret", "calendar-token-keys"]
-  kv_secret_url  = { for name in concat(local.manual_secrets, ["database-url", "redis-url"]) : name => "${azurerm_key_vault.main.vault_uri}secrets/${name}" }
+  # otel-traces-headers (S2-11): only referenced when var.otel_exporter_otlp_headers_secret = true.
+  manual_secrets   = ["deepgram-api-key", "gemini-api-key", "auth-signing-jwks", "google-client-secret", "calendar-token-keys"]
+  optional_secrets = var.otel_exporter_otlp_headers_secret ? tolist(["otel-traces-headers"]) : tolist([])
+  kv_secret_url    = { for name in concat(local.manual_secrets, local.optional_secrets, ["database-url", "redis-url"]) : name => "${azurerm_key_vault.main.vault_uri}secrets/${name}" }
 }
 
 resource "azurerm_key_vault_secret" "database_url" {

@@ -149,6 +149,26 @@ After pulling: `terraform apply -target=azurerm_container_app.web`. Check:
 `curl -s https://<web FQDN>/ | grep og:image` shows the full URL, then paste the link into WhatsApp
 or LinkedIn's Post Inspector. Without the variable the tags stay relative and previews show no image.
 
+### A.13 OpenTelemetry tracing (optional, S2-11)
+
+`@meetyou/tracing` exports meeting-correlated traces (`api`, `gateway`, `worker`) over OTLP/HTTP
+protobuf when `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` or `OTEL_EXPORTER_OTLP_ENDPOINT` is configured
+(unless `TRACING=off`). On Azure Container Apps, it stays safely disabled by default until you opt
+in:
+
+1. **(you)** Create Key Vault secret `otel-traces-headers` with comma-separated `key=value` auth
+   headers if your collector requires authentication (for example
+   `Authorization=Bearer%20<token>`). Never print or commit the value.
+2. In `infra/azure/terraform.tfvars` (gitignored), set:
+   - `otel_exporter_otlp_traces_endpoint = "https://<your-collector>/v1/traces"`
+   - `otel_exporter_otlp_headers_secret = true` (only if you created `otel-traces-headers`)
+3. Run `terraform apply` to update `api`, `gateway`, and `worker`.
+4. Check: run the `smoke` ACA job and inspect your collector for spans sharing the smoke meeting's
+   trace ID (`session.start`, `stream.admit`, `stream.ready`, `stt.open`, `usage.save`,
+   `session.end`, `job.*`) with allow-listed IDs/counts/codes only. If export fails, container logs
+   emit rate-limited `tracing.export_failed` entries with error class/HTTP code and never leak
+   endpoint URLs or auth headers.
+
 ### A.10 Cost and shutting down
 - Portal → Cost Management → **Budgets**: monthly budget with alerts at 50 % and 90 %.
 - Always on: worker (1 replica), Managed Redis (~$12/month), registry (~$5/month). The other
@@ -593,10 +613,12 @@ terraform apply -target=module.monitoring
 worker — the trace ID is derived from the meeting ID, so no context is passed between services.
 Spans: `session.start`, `session.recover`, `session.end_request` (API); `stream.admit`,
 `stream.ready`, `stt.open`, `segment.store`, `usage.save`, `session.end` (gateway); `job.<task>`
-(worker). Attributes use the log allow-list (IDs, counts, codes). Export is OTLP/HTTP to the
-Telemetry API with the service account's credentials (the old Cloud Trace exporter is deprecated).
-Tracing turns itself on inside Cloud Run; `TRACING=off` disables it and `TRACE_SAMPLE_RATIO`
-(default 1) samples meetings. One-time IAM (Telemetry API + `roles/telemetry.tracesWriter` and
+(worker). Attributes use the log allow-list (IDs, counts, codes). Export uses standard OTLP/HTTP
+protobuf (`OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` / `OTEL_EXPORTER_OTLP_ENDPOINT` and optional
+`OTEL_EXPORTER_OTLP[_TRACES]_HEADERS` — see **Part A §A.13** for Azure), or falls back on Cloud Run
+(`K_SERVICE` / `CLOUD_RUN_JOB`) to Google's Telemetry API with the service account's credentials.
+`TRACING=off` disables export everywhere and `TRACE_SAMPLE_RATIO` (default 1) samples meetings.
+One-time IAM (Telemetry API + `roles/telemetry.tracesWriter` and
 `roles/serviceusage.serviceUsageConsumer` for the api/gateway/worker accounts; adds only):
 ```bash
 cd ~/meetyou/infra/environments/staging

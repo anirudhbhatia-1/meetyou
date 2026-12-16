@@ -99,3 +99,15 @@ variable "container_app_environment_resource_group" {
   type    = string
   default = "rg-neighbourhood-test"
 }
+
+variable "otel_exporter_otlp_traces_endpoint" {
+  description = "Optional vendor-neutral OTLP/HTTP protobuf traces endpoint (for example https://collector.example.com/v1/traces). Leave empty to keep @meetyou/tracing disabled."
+  type        = string
+  default     = ""
+}
+
+variable "otel_exporter_otlp_headers_secret" {
+  description = "Set true only after creating Key Vault secret otel-traces-headers (comma-separated key=value pairs) so api, gateway, and worker mount OTEL_EXPORTER_OTLP_HEADERS."
+  type        = bool
+  default     = false
+}
