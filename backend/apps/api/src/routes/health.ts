@@ -1,10 +1,18 @@
-import type { FastifyPluginAsync } from 'fastify';
+import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from 'fastify';
 import { sql } from 'kysely';
 import type { Db } from '@meetyou/db';
 
+export type DependencyStatus = 'ok' | 'skipped' | 'error';
+
+export interface RedisProbe {
+  ping(): Promise<unknown>;
+}
+
 export interface HealthRouteOptions {
   db?: Db;
+  redis?: RedisProbe;
   version?: string;
+  probeTimeoutMs?: number;
 }
 
 export interface HealthResponse {
@@ -12,49 +20,83 @@ export interface HealthResponse {
   uptimeSeconds: number;
   timestamp: string;
   version: string;
-  db: 'ok' | 'skipped' | 'error';
+  db: DependencyStatus;
+  redis: DependencyStatus;
 }
 
+const DEFAULT_PROBE_TIMEOUT_MS = 2_000;
+
+async function checkDependency(
+  check: (() => Promise<unknown>) | undefined,
+  timeoutMs: number,
+  onError: (code: string) => void,
+): Promise<DependencyStatus> {
+  if (check === undefined) return 'skipped';
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const work = Promise.resolve().then(check);
+    // Avoid unhandled rejection if the timeout wins the race before `work` rejects.
+    work.catch(() => undefined);
+    await Promise.race([
+      work,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error('health_probe_timeout')), timeoutMs);
+      }),
+    ]);
+    return 'ok';
+  } catch (err) {
+    const code =
+      err instanceof Error
+        ? err.message === 'health_probe_timeout'
+          ? err.message
+          : err.name
+        : 'unknown';
+    onError(code);
+    return 'error';
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
+
+const dependencySchema = () => ({ type: 'string', enum: ['ok', 'skipped', 'error'] });
+
 export const healthRoutes: FastifyPluginAsync<HealthRouteOptions> = async (fastify, options) => {
-  const { db, version = '0.1.0' } = options;
+  const { db, redis, version = '0.1.0', probeTimeoutMs = DEFAULT_PROBE_TIMEOUT_MS } = options;
 
-  const healthHandler = async () => {
-    let dbStatus: 'ok' | 'skipped' | 'error' = 'skipped';
+  const healthHandler = async (): Promise<HealthResponse> => {
+    const [dbStatus, redisStatus] = await Promise.all([
+      checkDependency(
+        db
+          ? () =>
+              db.inWorkspace('ws_01000000000000000000000000', async (tx) => {
+                await sql`SELECT 1`.execute(tx);
+              })
+          : undefined,
+        probeTimeoutMs,
+        (code) => fastify.log.warn({ component: 'db', code }, 'Health dependency check failed'),
+      ),
+      checkDependency(redis ? () => redis.ping() : undefined, probeTimeoutMs, (code) =>
+        fastify.log.warn({ component: 'redis', code }, 'Health dependency check failed'),
+      ),
+    ]);
 
-    if (db) {
-      try {
-        // Quick probe directly using sql without tenant scope
-        // Note: Db doesn't have an unscoped method by design, but we can test via a dummy workspace probe
-        // or check database readiness. In Db, inWorkspace requires valid ws_ ULID.
-        // Let's check if we can verify readiness or catch errors safely.
-        // Actually, Db has #kysely private. We can run inWorkspace on a probe workspace or check readiness.
-        await db.inWorkspace('ws_01000000000000000000000000', async (tx) => {
-          await sql`SELECT 1`.execute(tx);
-        });
-        dbStatus = 'ok';
-      } catch (err) {
-        fastify.log.warn({ err }, 'Health database check failed');
-        dbStatus = 'error';
-      }
-    }
+    const isHealthy = dbStatus !== 'error' && redisStatus !== 'error';
 
-    const isHealthy = dbStatus !== 'error';
-
-    const body: HealthResponse = {
+    return {
       status: isHealthy ? 'ok' : 'degraded',
       uptimeSeconds: Math.floor(process.uptime()),
       timestamp: new Date().toISOString(),
       version,
       db: dbStatus,
+      redis: redisStatus,
     };
-
-    return body;
   };
 
   const schema = {
     tags: ['health'],
     summary: 'Service health and readiness check',
-    description: 'Returns service liveness, uptime, version, and database connectivity status.',
+    description:
+      'Returns service liveness, uptime, version, and database/Redis connectivity status.',
     response: {
       200: {
         type: 'object',
@@ -63,9 +105,10 @@ export const healthRoutes: FastifyPluginAsync<HealthRouteOptions> = async (fasti
           uptimeSeconds: { type: 'number' },
           timestamp: { type: 'string', format: 'date-time' },
           version: { type: 'string' },
-          db: { type: 'string', enum: ['ok', 'skipped', 'error'] },
+          db: dependencySchema(),
+          redis: dependencySchema(),
         },
-        required: ['status', 'uptimeSeconds', 'timestamp', 'version', 'db'],
+        required: ['status', 'uptimeSeconds', 'timestamp', 'version', 'db', 'redis'],
       },
       503: {
         type: 'object',
@@ -74,28 +117,25 @@ export const healthRoutes: FastifyPluginAsync<HealthRouteOptions> = async (fasti
           uptimeSeconds: { type: 'number' },
           timestamp: { type: 'string', format: 'date-time' },
           version: { type: 'string' },
-          db: { type: 'string', enum: ['error'] },
+          db: dependencySchema(),
+          redis: dependencySchema(),
         },
-        required: ['status', 'uptimeSeconds', 'timestamp', 'version', 'db'],
+        required: ['status', 'uptimeSeconds', 'timestamp', 'version', 'db', 'redis'],
       },
     },
   };
 
-  // Root health probe (e.g. for GCP Cloud Run container liveness probe)
-  fastify.get('/health', { schema }, async (_request, reply) => {
+  const respond = async (_request: FastifyRequest, reply: FastifyReply) => {
     const result = await healthHandler();
     if (result.status === 'degraded') {
       reply.status(503);
     }
     return result;
-  });
+  };
+
+  // Root health probe (e.g. for Container Apps HTTP liveness probe)
+  fastify.get('/health', { schema }, respond);
 
   // Versioned health probe (ARCHITECTURE §12)
-  fastify.get('/v1/health', { schema }, async (_request, reply) => {
-    const result = await healthHandler();
-    if (result.status === 'degraded') {
-      reply.status(503);
-    }
-    return result;
-  });
+  fastify.get('/v1/health', { schema }, respond);
 };

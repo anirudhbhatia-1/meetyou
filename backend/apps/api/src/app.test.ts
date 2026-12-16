@@ -25,6 +25,7 @@ describe('API Service Scaffold (S2-08)', () => {
     expect(rootBody.status).toBe('ok');
     expect(rootBody.version).toBe('0.1.0');
     expect(rootBody.db).toBe('skipped');
+    expect(rootBody.redis).toBe('skipped');
     expect(typeof rootBody.uptimeSeconds).toBe('number');
 
     const v1Res = await app.inject({ method: 'GET', url: '/v1/health' });
@@ -250,11 +251,12 @@ describe('API Service Scaffold (S2-08)', () => {
   });
 
   describe('Database Health and Tenancy Integration', () => {
-    it('verifies DB connectivity in health check when db is configured', async () => {
+    it('verifies DB and Redis connectivity in health check when configured', async () => {
       const testDb = await createTestDb();
       const app = await buildApp({
         tokens,
         db: testDb.db,
+        redis: { ping: async () => 'PONG' },
         config: { env: 'test' },
       });
 
@@ -263,8 +265,58 @@ describe('API Service Scaffold (S2-08)', () => {
       const body = JSON.parse(res.body);
       expect(body.status).toBe('ok');
       expect(body.db).toBe('ok');
+      expect(body.redis).toBe('ok');
 
       await testDb.close();
+    }, 20000);
+
+    it('returns 503 degraded when Redis ping fails or times out while DB is ok', async () => {
+      const testDb = await createTestDb();
+      try {
+        const failingApp = await buildApp({
+          tokens,
+          db: testDb.db,
+          redis: { ping: () => Promise.reject(new Error('ECONNREFUSED')) },
+          config: { env: 'test' },
+        });
+        const failRes = await failingApp.inject({ method: 'GET', url: '/v1/health' });
+        expect(failRes.statusCode).toBe(503);
+        expect(JSON.parse(failRes.body)).toMatchObject({
+          status: 'degraded',
+          db: 'ok',
+          redis: 'error',
+        });
+
+        const slowApp = await buildApp({
+          tokens,
+          redis: { ping: () => new Promise(() => undefined) },
+          healthProbeTimeoutMs: 25,
+          config: { env: 'test' },
+        });
+        const timeoutRes = await slowApp.inject({ method: 'GET', url: '/health' });
+        expect(timeoutRes.statusCode).toBe(503);
+        expect(JSON.parse(timeoutRes.body)).toMatchObject({
+          status: 'degraded',
+          db: 'skipped',
+          redis: 'error',
+        });
+      } finally {
+        await testDb.close();
+      }
+
+      const closedDbApp = await buildApp({
+        tokens,
+        db: testDb.db,
+        redis: { ping: async () => 'PONG' },
+        config: { env: 'test' },
+      });
+      const dbFailRes = await closedDbApp.inject({ method: 'GET', url: '/health' });
+      expect(dbFailRes.statusCode).toBe(503);
+      expect(JSON.parse(dbFailRes.body)).toMatchObject({
+        status: 'degraded',
+        db: 'error',
+        redis: 'ok',
+      });
     }, 20000);
   });
 });

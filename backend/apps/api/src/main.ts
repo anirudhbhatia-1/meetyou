@@ -46,6 +46,7 @@ async function main() {
     llm,
     ...(redis !== undefined
       ? {
+          redis,
           rateLimitStore: new RedisRateLimitStore(redis),
           idempotencyStore: new RedisIdempotencyStore(redis),
         }
