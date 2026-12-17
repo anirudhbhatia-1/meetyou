@@ -24,3 +24,13 @@ export const GOOGLE_CLIENT_ID: string =
   typeof __GOOGLE_CLIENT_ID__ === 'string' ? __GOOGLE_CLIENT_ID__ : '';
 /** Library web app, where a finished recording is watched (D-07). */
 export const WEB_URL: string = typeof __WEB_URL__ === 'string' ? __WEB_URL__ : '';
+
+declare const __ALPHA_BUILD__: boolean | undefined;
+
+/**
+ * True when bundled for alpha testers (`--alpha` / `MINUTES_ALPHA=1`): drops developer-only
+ * panels/banners (`DevView`, `LocalOnlyBanner`) and requires cloud URLs (S5-01).
+ */
+export const ALPHA_BUILD: boolean =
+  (typeof __ALPHA_BUILD__ === 'boolean' && __ALPHA_BUILD__) ||
+  (typeof process !== 'undefined' && process.env?.ZENO_ALPHA === '1');

@@ -22,8 +22,8 @@ const LINK_TEXT: Record<StreamLink, string> = {
 
 /**
  * Developer details (behind the header's overflow menu) for Stage 1 checks in Chrome: Meet
- * adapter state, selector health, gateway link and the last recording's video files. Not part of
- * the DESIGN.md surface; S5-01 drops it from the alpha build.
+ * adapter state, selector health, gateway link and the last recording's video files. Dropped from
+ * alpha builds via `ALPHA_BUILD` (`S5-01`).
  */
 export function DevView({
   state,

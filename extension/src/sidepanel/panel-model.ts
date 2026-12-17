@@ -160,3 +160,17 @@ export function nextSilentSince(
   if (silentSince !== null) return silentSince;
   return micHasSignal ? now : null;
 }
+
+/** Whether the side panel header overflow includes Stage-1 developer tools (S5-01). */
+export function showDeveloperTools(alphaBuild: boolean): boolean {
+  return !alphaBuild;
+}
+
+/** Local-only warning banner renders only in non-alpha builds without gateway or cloud URLs (S5-01). */
+export function showLocalOnlyBanner(
+  alphaBuild: boolean,
+  gatewayUrl: string,
+  apiUrl: string,
+): boolean {
+  return !alphaBuild && gatewayUrl === '' && apiUrl === '';
+}

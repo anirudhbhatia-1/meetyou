@@ -6,8 +6,8 @@ pointer to where the full detail lives — the linked document stays the source 
 
 | Field | Value |
 |---|---|
-| Last updated | 2026-12-14 (Anirudh, Claude Code, QA fixes for notes and action items) |
-| Updated by | Anirudh (Claude Code) |
+| Last updated | 2026-12-14 (Gaurav, Google Antigravity, alpha extension packaging S5-01) |
+| Updated by | Gaurav (Google Antigravity) |
 | Repository | [anirudhbhatia-1/meetyou](https://github.com/anirudhbhatia-1/meetyou) — branches `main`, `anirudh`, `Gauravbro` |
 | Current stage | **Stage 4** complete in code; 2026-11-09 audit fixes landed; Stage-5 hardening planned (AUDIT §4); real Chrome/Meet checks pending (§7) |
 
@@ -208,6 +208,26 @@ Gaurav's S3-07..S3-11 — Gaurav should not start them).** **Stage 4 is complete
 ## 9. Session log
 
 Newest first. One entry per working session (either person).
+
+### 2026-12-14 — Gaurav (Google Antigravity) — Alpha extension packaging (`S5-01`)
+
+- **Alpha build gate (`build-config.ts`, `build.mjs`, `App.tsx`, `StateViews.tsx`, `panel-model.ts`):**
+  added `--dev` / `--staging` / `--alpha` presets to `extension/scripts/build.mjs` (env vars still
+  override presets). Alpha mode requires cloud API, OAuth client ID, and web URL, turns off
+  `.map` sourcemaps, enables `minifySyntax` + `treeShaking`, and replaces `process.env.ZENO_ALPHA`
+  so `DevView` (`Developer details`) and `LocalOnlyBanner` are omitted from alpha bundles.
+- **Zero-dependency alpha zip packager (`extension/scripts/package-alpha.mjs`, `extension/package.json`):**
+  added `package:alpha` (`node scripts/package-alpha.mjs --staging`), producing
+  `extension/zeno-alpha-v<version>.zip` (`manifest.json` at zip root with pinned `"key"`, POSIX
+  `/` paths, `.map` files excluded, SHA-256 checksum logged).
+- **CI artifact & docs (`.github/workflows/ci.yml`, `docs/STAGING_SETUP.md`, `extension/README.md`):**
+  updated CI `check` to run `package:alpha` and upload `zeno-extension-alpha` (`retention-days: 14`),
+  and documented unpacked install/reload and Chrome Web Store Trusted Testers steps in §A.8.
+- **Checks:** verified `extension` TypeScript, Vitest (`39` files, `328` tests including round-trip
+  zip tests in `package-alpha.test.ts` and `panel-model.test.ts`), ESLint, Prettier, `git diff --check`,
+  and local `node extension/scripts/package-alpha.mjs --staging` run. Gaurav loaded and verified
+  the packaged alpha build in Chrome (`Developer details` hidden, sign-in intact); Anirudh's
+  machine install and CI artifact download remain to be verified after PR review.
 
 ### 2026-12-14 — Anirudh (Claude Code) — QA fixes for notes and action items
 
