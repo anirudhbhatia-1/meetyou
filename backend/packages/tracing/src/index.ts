@@ -31,10 +31,12 @@ import { GoogleAuth } from 'google-auth-library';
  * make the same sampling decision. Spans are recorded with explicit times (no async context).
  * Attributes follow the log allow-list (`@meetyou/log`): IDs, counts, codes, never content.
  *
- * Export: OTLP over HTTP/protobuf to Google Cloud's Telemetry API (`telemetry.googleapis.com`),
- * authenticated with the service account's Application Default Credentials. Verified against
- * Google's migration guide (opentelemetry-operations-js MIGRATION.md, 2026-11-06); the legacy
- * Cloud Trace exporter is deprecated.
+ * Export targets (in precedence order, unless `TRACING=off`):
+ * 1. Vendor-neutral OTLP over HTTP/protobuf (Azure Container Apps, generic hosts, or custom
+ *    collector) when `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` or `OTEL_EXPORTER_OTLP_ENDPOINT` is set,
+ *    with optional `OTEL_EXPORTER_OTLP_TRACES_HEADERS` / `OTEL_EXPORTER_OTLP_HEADERS`.
+ * 2. Google Cloud's Telemetry API (`telemetry.googleapis.com`) on Cloud Run (`K_SERVICE` or
+ *    `CLOUD_RUN_JOB`), authenticated with Application Default Credentials.
  */
 
 const TRACER = 'meetyou';
@@ -144,12 +146,103 @@ export function exportProblemLogger(
 
 export interface TracingHandle {
   enabled: boolean;
-  /** Flushes buffered spans; call on SIGTERM (Cloud Run allows 10 s). */
+  /** Flushes buffered spans; call on SIGTERM (Cloud Run / Container Apps grace period). */
   shutdown(): Promise<void>;
 }
 
+export interface OtlpConfig {
+  url: string;
+  headers: Record<string, string>;
+}
+
+export type TracingTarget =
+  { kind: 'otlp'; url: string; headers: Record<string, string> } | { kind: 'gcp' };
+
+function validateHttpUrl(raw: string): URL {
+  let parsed: URL;
+  try {
+    parsed = new URL(raw);
+  } catch {
+    throw new Error('OTLP endpoint must be a valid HTTP or HTTPS URL');
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw new Error('OTLP endpoint must use http: or https:');
+  }
+  return parsed;
+}
+
 /**
- * Turns tracing on inside Cloud Run (a service sets `K_SERVICE`, a job `CLOUD_RUN_JOB`) unless
+ * Parses OTLP comma-separated `key=value` header lists (`OTEL_EXPORTER_OTLP[_TRACES]_HEADERS`),
+ * splitting on the first `=` so base64 padding survives and percent-decoding values safely.
+ */
+export function parseOtlpHeaders(raw: string | undefined): Record<string, string> {
+  const trimmed = raw?.trim();
+  if (!trimmed) return {};
+  const headers: Record<string, string> = {};
+  for (const pair of trimmed.split(',')) {
+    const entry = pair.trim();
+    const eq = entry.indexOf('=');
+    if (eq <= 0) continue;
+    const key = entry.slice(0, eq).trim();
+    if (!key || /[\r\n\s]/.test(key)) continue;
+    if (key === '__proto__' || key === 'constructor' || key === 'prototype') continue;
+    const rawVal = entry.slice(eq + 1).trim();
+    if (/[\r\n]/.test(rawVal)) continue;
+    let value: string;
+    try {
+      value = decodeURIComponent(rawVal);
+    } catch {
+      value = rawVal;
+    }
+    if (/[\r\n]/.test(value)) continue;
+    headers[key] = value;
+  }
+  return headers;
+}
+
+/**
+ * Resolves explicit vendor-neutral OTLP configuration from standard OpenTelemetry env vars.
+ * `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` is used verbatim; `OTEL_EXPORTER_OTLP_ENDPOINT` gets
+ * `/v1/traces` appended unless already present. Signal-specific headers override generic ones.
+ */
+export function resolveOtlpConfig(env: NodeJS.ProcessEnv = process.env): OtlpConfig | null {
+  const tracesEndpoint = env.OTEL_EXPORTER_OTLP_TRACES_ENDPOINT?.trim() ?? '';
+  const baseEndpoint = env.OTEL_EXPORTER_OTLP_ENDPOINT?.trim() ?? '';
+  if (!tracesEndpoint && !baseEndpoint) return null;
+
+  let url: string;
+  if (tracesEndpoint) {
+    url = validateHttpUrl(tracesEndpoint).toString();
+  } else {
+    const parsed = validateHttpUrl(baseEndpoint);
+    const path = parsed.pathname.replace(/\/+$/, '');
+    parsed.pathname = path.endsWith('/v1/traces') ? path : `${path}/v1/traces`;
+    url = parsed.toString();
+  }
+
+  return {
+    url,
+    headers: {
+      ...parseOtlpHeaders(env.OTEL_EXPORTER_OTLP_HEADERS),
+      ...parseOtlpHeaders(env.OTEL_EXPORTER_OTLP_TRACES_HEADERS),
+    },
+  };
+}
+
+/** Determines whether tracing should export to OTLP, GCP Telemetry API, or stay disabled. */
+export function resolveTracingTarget(env: NodeJS.ProcessEnv = process.env): TracingTarget | null {
+  if (env.TRACING === 'off') return null;
+  const otlp = resolveOtlpConfig(env);
+  if (otlp !== null) return { kind: 'otlp', ...otlp };
+  if (env.K_SERVICE !== undefined || env.CLOUD_RUN_JOB !== undefined) {
+    return { kind: 'gcp' };
+  }
+  return null;
+}
+
+/**
+ * Turns tracing on when a standard OTLP traces endpoint is configured (`OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`
+ * or `OTEL_EXPORTER_OTLP_ENDPOINT`) or inside Cloud Run (`K_SERVICE` / `CLOUD_RUN_JOB`), unless
  * `TRACING=off`. `TRACE_SAMPLE_RATIO` (0–1, default 1) is the share of meetings traced. Elsewhere
  * (local, tests) the OpenTelemetry API stays a no-op. `processor` replaces the exporter in tests.
  */
@@ -158,20 +251,25 @@ export function startTracing(
   env: NodeJS.ProcessEnv = process.env,
   processor?: SpanProcessor,
 ): TracingHandle {
-  const onCloudRun = env.K_SERVICE !== undefined || env.CLOUD_RUN_JOB !== undefined;
-  if (processor === undefined && (!onCloudRun || env.TRACING === 'off')) {
+  const target = processor === undefined ? resolveTracingTarget(env) : null;
+  if (processor === undefined && target === null) {
     return { enabled: false, shutdown: async () => undefined };
   }
   const ratio = Number(env.TRACE_SAMPLE_RATIO ?? '1');
   sampleRatio = Number.isFinite(ratio) ? Math.min(1, Math.max(0, ratio)) : 1;
+  const spanProcessor =
+    processor ??
+    new BatchSpanProcessor({
+      exporter: target?.kind === 'otlp' ? otlpExporter(target) : cloudExporter(),
+    });
   provider = new TracerProvider({
     resource: resourceFromAttributes({
       'service.name': service,
-      // The Telemetry API needs the project as a resource attribute; ADC knows it on Cloud Run.
-      ...(processor === undefined ? { 'gcp.project_id': auth.getProjectId() } : {}),
+      // Only Cloud Run Telemetry API export needs gcp.project_id from ADC; avoid metadata probes on Azure.
+      ...(target?.kind === 'gcp' ? { 'gcp.project_id': getGoogleAuth().getProjectId() } : {}),
     }),
     sampler: new ParentBasedSampler({ root: new TraceIdRatioBasedSampler(sampleRatio) }),
-    spanProcessors: [processor ?? new BatchSpanProcessor({ exporter: cloudExporter() })],
+    spanProcessors: [spanProcessor],
   });
   trace.setGlobalTracerProvider(provider);
   if (processor === undefined) diag.setLogger(exportProblemLogger(), DiagLogLevel.WARN);
@@ -187,10 +285,22 @@ export function startTracing(
   };
 }
 
-const auth = new GoogleAuth({ scopes: 'https://www.googleapis.com/auth/cloud-platform' });
+let cachedAuth: GoogleAuth | undefined;
+function getGoogleAuth(): GoogleAuth {
+  cachedAuth ??= new GoogleAuth({ scopes: 'https://www.googleapis.com/auth/cloud-platform' });
+  return cachedAuth;
+}
+
+function otlpExporter(config: OtlpConfig): OTLPTraceExporter {
+  return new OTLPTraceExporter({
+    url: config.url,
+    ...(Object.keys(config.headers).length > 0 ? { headers: config.headers } : {}),
+  });
+}
 
 /** OTLP exporter with a fresh OAuth token per export (tokens expire after an hour). */
 function cloudExporter(): OTLPTraceExporter {
+  const auth = getGoogleAuth();
   return new OTLPTraceExporter({
     url: OTLP_TRACES_URL,
     headers: async () => {

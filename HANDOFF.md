@@ -6,8 +6,8 @@ pointer to where the full detail lives — the linked document stays the source 
 
 | Field | Value |
 |---|---|
-| Last updated | 2026-12-14 (Gaurav, Google Antigravity, alpha extension packaging S5-01) |
-| Updated by | Gaurav (Google Antigravity) |
+| Last updated | 2026-12-16 (Gaurav, Antigravity, API Redis health check and staging rollout/rollback hardening) |
+| Updated by | Gaurav (Antigravity) |
 | Repository | [anirudhbhatia-1/meetyou](https://github.com/anirudhbhatia-1/meetyou) — branches `main`, `anirudh`, `Gauravbro` |
 | Current stage | **Stage 4** complete in code; 2026-11-09 audit fixes landed; Stage-5 hardening planned (AUDIT §4); real Chrome/Meet checks pending (§7) |
 
@@ -208,6 +208,36 @@ Gaurav's S3-07..S3-11 — Gaurav should not start them).** **Stage 4 is complete
 ## 9. Session log
 
 Newest first. One entry per working session (either person).
+
+### 2026-12-16 — Gaurav (Antigravity) — API Redis health depth and staging deploy hardening (`Gauravbro`)
+
+Updated API `/health` and `/v1/health` (`backend/apps/api/src/routes/health.ts`, `app.ts`,
+`main.ts`, `app.test.ts`) to probe Redis (`redis.ping()`) alongside Postgres (`SELECT 1`) under a
+bounded timeout (`probeTimeoutMs`, default `2000` ms), returning HTTP `503` `degraded` when either
+dependency errors or times out, and logging only `{ component, code }` without URLs or credentials.
+Updated the OpenAPI `200`/`503` schemas so `503` allows `db: 'ok' | 'skipped' | 'error'` alongside
+`redis`. Hardened `.github/workflows/deploy-staging.yml` so `Check the apps exist` skips only on
+explicit Azure not-found errors (`ResourceNotFound`, `ResourceGroupNotFound`, `was not found`) and
+fails loudly on auth/API/network errors, and extracted `.github/scripts/wait-aca-healthy.sh` so both
+rollout (`Wait for the new revisions`) and `Roll back the apps` verify restored revisions reach
+`Healthy` and pass `/health` and `/healthz`.
+
+### 2026-12-15 — Gaurav (Antigravity) — Azure/vendor-neutral OTLP tracing (S2-11)
+
+Updated `@meetyou/tracing` (`backend/packages/tracing/src/index.ts`, `index.test.ts`) to support
+standard OTLP/HTTP protobuf export outside Google Cloud Run (`OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`
+verbatim or `OTEL_EXPORTER_OTLP_ENDPOINT` with `/v1/traces` normalized, plus `parseOtlpHeaders` for
+`OTEL_EXPORTER_OTLP[_TRACES]_HEADERS`), while keeping Cloud Run ADC export (`K_SERVICE` /
+`CLOUD_RUN_JOB`) intact and skipping `gcp.project_id` / `GoogleAuth` unless Cloud Run mode is
+active. Invalid HTTP/HTTPS endpoint URLs throw without echoing URL strings or headers, and
+`TRACING=off` disables export everywhere. Added opt-in Terraform vars (`otel_exporter_otlp_traces_endpoint`,
+default `""`, and `otel_exporter_otlp_headers_secret`, default `false` referencing Key Vault secret
+`otel-traces-headers`) in `infra/azure/{variables.tf,main.tf,apps.tf}` for `api`, `gateway`, and
+`worker`, plus setup/verification steps in `docs/STAGING_SETUP.md` (§A.13, §9.3). `@meetyou/tracing`
+`tsc --noEmit`, ESLint, and 12 Vitest unit tests passed locally; unverified: live Azure Container
+Apps OTLP export with a collector, `terraform validate` (`terraform` CLI not installed locally), and
+full `api`/`gateway`/`worker` workspace `tsc` cleanly until `pnpm install` links `@meetyou/hinglish`
+from `main`.
 
 ### 2026-12-14 — Gaurav (Google Antigravity) — Alpha extension packaging (`S5-01`)
 

@@ -59,15 +59,22 @@ jobs:
           done
 
       # First run (runbook A.6): the images exist before Terraform creates the apps, so the
-      # remaining steps skip until the apps are there.
+      # remaining steps skip only when Azure explicitly reports the app is not found.
       - name: Check the apps exist
         id: apps
         run: |
-          if az containerapp show --name "$PREFIX-api" --resource-group "$RG" --query name -o tsv >/dev/null 2>&1; then
+          set +e
+          show_out=$(az containerapp show --name "$PREFIX-api" --resource-group "$RG" --query name -o tsv 2>&1)
+          rc=$?
+          set -e
+          if [ "$rc" -eq 0 ]; then
             echo "ready=true" >> "$GITHUB_OUTPUT"
-          else
+          elif [[ "$show_out" == *ResourceNotFound* || "$show_out" == *ResourceGroupNotFound* || "$show_out" == *"was not found"* ]]; then
             echo "::notice::Apps not created yet: images pushed with tag $TAG; apply infra/azure with image_tag=$TAG."
             echo "ready=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "::error::Failed to inspect $PREFIX-api ($rc): $show_out"
+            exit "$rc"
           fi
 
       - name: Migrate the database
@@ -94,32 +101,11 @@ jobs:
             az containerapp update --name "$PREFIX-$app" --resource-group "$RG" --image "$REGISTRY/$app:$TAG" -o none
           done
 
-      # The API and gateway scale to zero, and a fresh revision cold-starts: the smoke job's 15 s
-      # request timeout failed on it (2026-11-13). Wait until both answer first.
+      # The API and gateway scale to zero, and a fresh revision cold-starts: wait for every
+      # revision to turn Healthy (checked on 2026-12-02) and for /health + /healthz to answer.
       - name: Wait for the new revisions
         if: steps.apps.outputs.ready == 'true'
-        run: |
-          # The new revision itself must turn Healthy: on 2026-12-02 the gateway's /healthz still
-          # answered while its new revision crash-looped, and the deploy passed.
-          for app in worker api gateway web; do
-            revision=$(az containerapp show --name "$PREFIX-$app" --resource-group "$RG" --query properties.latestRevisionName -o tsv)
-            state=''
-            for _ in $(seq 1 36); do
-              state=$(az containerapp revision show --name "$PREFIX-$app" --resource-group "$RG" --revision "$revision" --query properties.healthState -o tsv)
-              [ "$state" = Healthy ] && { echo "$revision healthy"; break; }
-              sleep 5
-            done
-            [ "$state" = Healthy ] || { echo "::error::$revision is $state, not Healthy"; exit 1; }
-          done
-          for app in api gateway; do
-            host=$(az containerapp show --name "$PREFIX-$app" --resource-group "$RG" --query properties.configuration.ingress.fqdn -o tsv)
-            path=$([ "$app" = api ] && echo /health || echo /healthz)
-            for _ in $(seq 1 36); do
-              curl -fsS -m 20 "https://$host$path" >/dev/null && { echo "$app ready"; break; }
-              sleep 5
-            done
-            curl -fsS -m 20 "https://$host$path" >/dev/null || { echo "::error::$app did not become healthy"; exit 1; }
-          done
+        run: ./.github/scripts/wait-aca-healthy.sh "$PREFIX" "$RG"
 
       - name: Smoke test
         if: steps.apps.outputs.ready == 'true'
@@ -141,8 +127,8 @@ jobs:
             echo "::endgroup::"
           done
 
-      # The apps go back to the images they ran before; the database stays migrated (migrations
-      # only add, so the previous images keep working against it).
+      # The apps go back to the images they ran before and are checked healthy again; the database
+      # stays migrated (migrations only add, so the previous images keep working against it).
       - name: Roll back the apps
         if: failure() && steps.previous.outcome == 'success'
         env:
@@ -157,4 +143,5 @@ jobs:
             [ -n "$image" ] || continue
             az containerapp update --name "$PREFIX-$app" --resource-group "$RG" --image "$image" -o none
           done
-          echo "::error::Rollout failed; the apps were rolled back to their previous images."
+          ./.github/scripts/wait-aca-healthy.sh "$PREFIX" "$RG"
+          echo "::error::Rollout failed; the previous revisions were restored and verified healthy."

@@ -35,7 +35,7 @@ import { summaryRoutes } from './routes/summary.ts';
 import { authRoutes } from './routes/auth.ts';
 import { consentLogRoutes } from './routes/consent-log.ts';
 import { eventsRoutes } from './routes/events.ts';
-import { healthRoutes } from './routes/health.ts';
+import { healthRoutes, type RedisProbe } from './routes/health.ts';
 import { meRoutes } from './routes/me.ts';
 import { meetingsRoutes } from './routes/meetings.ts';
 import { notesRoutes } from './routes/notes.ts';
@@ -47,6 +47,8 @@ import { videoRoutes } from './routes/video.ts';
 export interface BuildAppOptions {
   tokens?: TokenService;
   db?: Db;
+  redis?: RedisProbe;
+  healthProbeTimeoutMs?: number;
   config?: Partial<ApiConfig>;
   idempotencyStore?: IdempotencyStore;
   /** Shared rate-limit counts (Redis when deployed, S5-H2); per process when absent. */
@@ -156,6 +158,10 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
   // 6. Routes (S2-08, S2-09)
   await app.register(healthRoutes, {
     db: options.db,
+    ...(options.redis !== undefined ? { redis: options.redis } : {}),
+    ...(options.healthProbeTimeoutMs !== undefined
+      ? { probeTimeoutMs: options.healthProbeTimeoutMs }
+      : {}),
     version: '0.1.0',
   });
 

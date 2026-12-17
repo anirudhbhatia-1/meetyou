@@ -37,25 +37,28 @@ locals {
   }
 
   # env name => Key Vault secret name, per app.
+  otel_secrets = var.otel_exporter_otlp_headers_secret ? tomap({ OTEL_EXPORTER_OTLP_HEADERS = "otel-traces-headers" }) : tomap({})
   app_secrets = {
-    api     = { DATABASE_URL = "database-url", REDIS_URL = "redis-url", AUTH_SIGNING_JWKS = "auth-signing-jwks", GOOGLE_CLIENT_SECRET = "google-client-secret", GEMINI_API_KEY = "gemini-api-key", CALENDAR_TOKEN_KEYS = "calendar-token-keys" }
-    gateway = { DATABASE_URL = "database-url", REDIS_URL = "redis-url", DEEPGRAM_API_KEY = "deepgram-api-key" }
-    worker  = { DATABASE_URL = "database-url", DEEPGRAM_API_KEY = "deepgram-api-key", GEMINI_API_KEY = "gemini-api-key", GOOGLE_CLIENT_SECRET = "google-client-secret", CALENDAR_TOKEN_KEYS = "calendar-token-keys" }
+    api     = merge({ DATABASE_URL = "database-url", REDIS_URL = "redis-url", AUTH_SIGNING_JWKS = "auth-signing-jwks", GOOGLE_CLIENT_SECRET = "google-client-secret", GEMINI_API_KEY = "gemini-api-key", CALENDAR_TOKEN_KEYS = "calendar-token-keys" }, local.otel_secrets)
+    gateway = merge({ DATABASE_URL = "database-url", REDIS_URL = "redis-url", DEEPGRAM_API_KEY = "deepgram-api-key" }, local.otel_secrets)
+    worker  = merge({ DATABASE_URL = "database-url", DEEPGRAM_API_KEY = "deepgram-api-key", GEMINI_API_KEY = "gemini-api-key", GOOGLE_CLIENT_SECRET = "google-client-secret", CALENDAR_TOKEN_KEYS = "calendar-token-keys" }, local.otel_secrets)
   }
 
+  otel_env = var.otel_exporter_otlp_traces_endpoint != "" ? tomap({ OTEL_EXPORTER_OTLP_TRACES_ENDPOINT = var.otel_exporter_otlp_traces_endpoint }) : tomap({})
+
   app_env = {
-    api = merge(local.common_env, local.gemini_env, local.gemini_staging_env, {
+    api = merge(local.common_env, local.gemini_env, local.gemini_staging_env, local.otel_env, {
       GOOGLE_CLIENT_ID      = var.google_client_id
       ALLOWED_REDIRECT_URIS = "https://${var.extension_id}.chromiumapp.org/oauth2,https://${local.fqdn.web}/auth/callback,https://${local.fqdn.web}/calendar/callback"
       GATEWAY_WS_URL        = "wss://${local.fqdn.gateway}/v1/stream"
     })
-    gateway = merge(local.common_env, {
+    gateway = merge(local.common_env, local.otel_env, {
       STT_PROVIDER      = "deepgram"
       STREAM_TOKEN_JWKS = var.stream_token_jwks
       ALLOWED_ORIGINS   = local.extension_origin
       DISPLAY_TEXT      = "as_provided"
     })
-    worker = merge(local.common_env, local.gemini_env, local.gemini_staging_env, {
+    worker = merge(local.common_env, local.gemini_env, local.gemini_staging_env, local.otel_env, {
       STT_PROVIDER        = "deepgram"
       BATCH_TRANSCRIPTION = "on"
       # ADR-0015: add caption lines where the mixed audio lost the words (overlapping speech).
